@@ -4,6 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
+const VERSION = 26;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -2761,6 +2762,7 @@ const R_SCREENS = {
         ${ui.installEvt ? '<button class="btn big" data-act="install">📲 Als App installieren</button>' : ''}
       </div>
       <p class="hint">Installieren: Im Browser-Menü <b>„App installieren“</b> bzw. <b>„Zum Startbildschirm hinzufügen“</b> wählen.</p>
+      <p class="hint ver">Version ${VERSION}</p>
     </div>`;
   },
 
@@ -3837,7 +3839,14 @@ window.addEventListener('beforeinstallprompt', e => {
   if (ui.screen === 'start') show('start');
 });
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {}));
+  // Neue Version wurde im Hintergrund geladen: auf ruhigen Bildschirmen direkt neu laden, sonst Hinweis
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded) return;
+    if (['start', 'hq', 'leagues', 'teams', 'season', 'result'].includes(ui.screen)) { reloaded = true; location.reload(); }
+    else toast('🔄 Neue Version geladen – nach dem Rennen die App einmal neu öffnen');
+  });
 }
 state = load();
 ensureMgmt();

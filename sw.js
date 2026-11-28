@@ -1,6 +1,6 @@
 // Service Worker: macht Pitwall offline spielbar.
-// Bei Updates die Versionsnummer erhöhen.
-const CACHE = 'pitwall-v25';
+// Bei Updates die Versionsnummer erhöhen (und VERSION in game.js).
+const CACHE = 'pitwall-v26';
 const ASSETS = [
   './',
   './index.html',
@@ -13,8 +13,11 @@ const ASSETS = [
   './icons/apple-touch-icon.png',
 ];
 
+// Beim Installieren am Browser-Cache vorbei frisch laden – sonst landet evtl. noch die alte Version im Offline-Speicher
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE)
+    .then(c => c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -25,13 +28,15 @@ self.addEventListener('activate', e => {
   );
 });
 
-// Erst Netzwerk (für Updates), bei fehlender Verbindung aus dem Cache.
+// Erst Netzwerk (immer beim Server nachfragen, ob es Neues gibt), bei fehlender Verbindung aus dem Cache.
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  const sameOrigin = new URL(e.request.url).origin === location.origin;
+  const req = sameOrigin ? (e.request.mode === 'navigate' ? e.request.url : e.request) : e.request;
   e.respondWith(
-    fetch(e.request)
+    fetch(req, sameOrigin ? { cache: 'no-cache' } : undefined)
       .then(res => {
-        if (res.ok && new URL(e.request.url).origin === location.origin) {
+        if (res.ok && sameOrigin) {
           const copy = res.clone();
           caches.open(CACHE).then(c => c.put(e.request, copy));
         }
