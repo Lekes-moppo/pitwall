@@ -21,7 +21,7 @@ h2 { font-size: 20px; }
 .hidden { display: none !important; }
 .muted { color: var(--mut); }
 .small { font-size: 12.5px; }
-#app { height: 100dvh; display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; }
+#app { height: 100vh; height: var(--apph, 100vh); display: flex; flex-direction: column; max-width: 640px; margin: 0 auto; }
 
 /* Buttons */
 .btn { background: var(--card2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; font-weight: 600; }
@@ -134,7 +134,7 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .tyre.W { border-color: #1e88e5; }
 
 /* Rennen */
-.scr-race { height: 100dvh; }
+.scr-race { height: 100vh; height: var(--apph, 100vh); }
 .race { display: flex; flex-direction: column; height: 100%; padding-top: var(--sat); }
 .rbar { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--card); border-bottom: 1px solid var(--line); }
 .lapc { display: flex; flex-direction: column; line-height: 1.1; min-width: 50px; }
@@ -410,3 +410,21 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .qcard .qdrv { border-top: 0; padding-top: 4px; }
 .center { text-align: center; }
 .hint.ver { opacity: .5; margin-top: 4px; }
+
+/* v27: Zentrale als Startmenü, Quali-Uhr, Sektoren & Stopps im Rennen */
+.hrow .iconbtn.back { margin-left: -10px; padding: 0 10px 0 4px; font-size: 26px; line-height: 1; }
+.hrow .tname { flex: 1; min-width: 0; }
+.nexttop { display: flex; gap: 12px; align-items: center; margin: 4px 0 10px; }
+.nexttop h2 { margin: 0; }
+.mini.sm { width: 96px; height: 72px; flex: none; margin: 0; }
+.alerts { display: flex; flex-direction: column; gap: 6px; font-size: 13px; border-color: #fb8c00; }
+.qclock { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 12.5px; color: var(--mut); margin: 8px 0; }
+.qclock .bar { margin: 0; }
+.qclock .bar i { background: #42a5f5; }
+.qclock b { color: var(--txt); font-variant-numeric: tabular-nums; }
+.dp-sec { display: flex; gap: 3px; align-items: center; white-space: nowrap; overflow: hidden; }
+.dp-sec .sec { font-size: 10.5px; padding: 1px 4px; border-radius: 5px; }
+.dp-sec .sec.old { opacity: .5; }
+.dp-sec .stp { margin-left: auto; font-size: 10.5px; color: #c9ced8; font-weight: 700; }
+.tw-k { float: right; font-size: 9px; }
+.tw-r .sto { width: 9px; text-align: center; font-size: 10px; color: #aab1bf; font-weight: 700; flex: none; }
