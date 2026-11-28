@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 28;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 29;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -97,9 +97,9 @@ const TRACKS = [
     pts: [[14,62,10],[78,62,8],[92,50,14],[82,38,4],[66,44,6],[56,30,5],[72,22,12],[90,10,6],[50,8,16],[24,14,4],[30,28,4],[12,36,8],[6,50,20]] },
 ];
 const TYRE = {
-  S: { name: 'Weich', delta: -2.0, wear: 0.1, dry: true },
+  S: { name: 'Weich', delta: -1.3, wear: 0.1, dry: true },
   M: { name: 'Mittel', delta: 0, wear: 0.066, dry: true },
-  H: { name: 'Hart', delta: 1.4, wear: 0.045, dry: true },
+  H: { name: 'Hart', delta: 0.9, wear: 0.045, dry: true },
   I: { name: 'Intermediate', delta: 0, wear: 0.052, dry: false },
   W: { name: 'Regen', delta: 0, wear: 0.045, dry: false },
 };
@@ -493,11 +493,12 @@ const STAFF_ROLES = {
   scout: { name: 'Chefscout', icon: '🔭', desc: 'Findet mehr Nachwuchstalente und schätzt ihr Potenzial genauer ein.' },
 };
 // Bauteile: [id, Name, Kosten (Mio.), Leistungsgewinn, Bauzeit (Wochen)]
+// Ein Upgrade-Paket pro Hauptbereich
 const PARTS = {
-  aero: [['fw', 'Frontflügel', 1.6, 1.2, 3], ['rw', 'Heckflügel', 2.2, 1.6, 4], ['side', 'Seitenkästen', 2.8, 2.0, 5], ['floor', 'Unterboden', 4.0, 3.0, 7]],
-  engine: [['turbo', 'Turbolader', 2.4, 1.6, 4], ['ers', 'Energie-Rückgewinnung (ERS)', 3.0, 2.2, 6], ['ice', 'Verbrennungsmotor', 4.5, 3.0, 8]],
-  chassis: [['brakes', 'Bremsen', 1.4, 1.0, 2], ['susp', 'Aufhängung', 2.2, 1.6, 4], ['weight', 'Gewichtsreduktion', 3.2, 2.4, 6]],
-  rel: [['elec', 'Elektronik', 1.0, 1.5, 2], ['cool', 'Kühlsystem', 1.2, 2.0, 3], ['gear', 'Getriebe', 1.8, 3.0, 4]],
+  aero: [['aero', 'Aerodynamik-Upgrade', 2.8, 2.1, 5]],
+  engine: [['engine', 'Motor-Upgrade', 3.2, 2.2, 6]],
+  chassis: [['chassis', 'Chassis-Upgrade', 2.2, 1.7, 4]],
+  rel: [['rel', 'Zuverlässigkeits-Upgrade', 1.3, 2.2, 3]],
 };
 // Infrastruktur: 5 Stufen, teuer, mit Bauzeit und Unterhalt
 const FAC_MAX = 5;
@@ -1394,8 +1395,12 @@ function estRange(pot, scoutR, width) {
 }
 function mkProspect(region, scoutR) {
   const n = genName(region);
-  const pot = Math.round(clamp(70 + Math.pow(Math.random(), 0.8) * 27, 70, 97));
-  const p = { id: uid('p'), name: n.name, nat: n.nat, region, age: randi(15, 17), pace: randi(58, 70), cons: randi(55, 70), tyre: randi(55, 70), pot, watched: '' };
+  // je besser Chefscout und Akademie, desto häufiger echte Juwelen – sonst sind Top-Talente selten
+  const acad = state && state.academy ? state.academy.level : 0;
+  const k = clamp(3.2 - ((scoutR || 45) - 50) / 30 - acad * 0.15, 1.2, 3.5);
+  const pace = randi(58, 70);
+  const pot = Math.round(clamp(60 + Math.pow(Math.random(), k) * 37, pace + 3, 97));
+  const p = { id: uid('p'), name: n.name, nat: n.nat, region, age: randi(15, 17), pace, cons: randi(55, 70), tyre: randi(55, 70), pot, watched: '' };
   p.est = estRange(pot, scoutR);
   p.fee = round01((0.2 + Math.max(0, (p.est.lo + p.est.hi) / 2 - 75) * 0.04) * M * eco());
   return p;
@@ -1569,13 +1574,20 @@ const QUALI_RUNS = 3;   // KI-Läufe
 // Zeitbasiertes Qualifying: jede Runde (Aus-, schnelle, Einfahrrunde) kostet Sessionzeit, jeder Setup-Umbau auch
 const Q_SESSION = 18, Q_OUTL = 1.6, Q_INL = 1.3, Q_CHG = 1.5, Q_EVO = 0.3, AI_QT = [3, 8.5, 14.2];
 const fmtMin = m => { const t = Math.max(0, Math.round(m * 60)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
-const qClock = id => ((state.weekend.quali.clock || {})[id] || 0);
-function qChange(id) { const runs = state.weekend.quali.runs[id] || [], last = runs[runs.length - 1], su = state.weekend.setup[id]; return last ? (last.a !== su.a ? 1 : 0) + (last.s !== su.s ? 1 : 0) : 0; }
-function qPlan(id) {
-  const b = bestRun(id), lapM = (b ? b.lap : curTrack().base) / 60, t0 = qClock(id) + qChange(id) * Q_CHG;
-  return { chg: qChange(id) * Q_CHG, start: t0, fly: t0 + Q_OUTL, end: Math.min(Q_SESSION + lapM + Q_INL, t0 + Q_OUTL + lapM + Q_INL), ok: t0 + Q_OUTL <= Q_SESSION };
+// Eine gemeinsame Uhr fürs ganze Team: beide Fahrer fahren gleichzeitig raus
+function qClock() {
+  const Q = state.weekend.quali;
+  if (Q.t == null) Q.t = Q.clock ? Math.max(0, ...Object.values(Q.clock)) : 0;   // alte Spielstände: getrennte Uhren
+  return Q.t;
 }
-const qPlayerClock = () => Math.max(0, ...playerDrivers().map(d => qClock(d.id)));
+function qChange(id) { const runs = state.weekend.quali.runs[id] || [], last = runs[runs.length - 1], su = state.weekend.setup[id]; return last ? (last.a !== su.a ? 1 : 0) + (last.s !== su.s ? 1 : 0) : 0; }
+function qPlan() {
+  const pds = playerDrivers(), chg = Math.max(0, ...pds.map(d => qChange(d.id))) * Q_CHG;
+  const lapM = Math.max(...pds.map(d => { const b = bestRun(d.id); return (b ? b.lap : curTrack().base) / 60; }));
+  const t0 = qClock() + chg;
+  return { chg, start: t0, fly: t0 + Q_OUTL, end: Math.min(Q_SESSION + lapM + Q_INL, t0 + Q_OUTL + lapM + Q_INL), ok: t0 + Q_OUTL <= Q_SESSION };
+}
+const qPlayerClock = () => qClock();
 const SEC_CACHE = {};
 function trackSectors(tr) {
   if (SEC_CACHE[tr.id]) return SEC_CACHE[tr.id];
@@ -1625,19 +1637,26 @@ function qualiLap(id, run, tmin) {
   const sec = S.map((x, k) => base * x.w + pens[k] + randn() * sd + (k === traffic ? rand(0.3, 0.8) : 0));
   return { sec, lap: sec.reduce((a, b) => a + b, 0), a: su.a, s: su.s, traffic, run, t: tmin };
 }
-function qualiRun(id, force) {
+function qualiRun(id, force, plan) {
   const wk = state.weekend, d = drv(id);
-  wk.quali.runs[id] = wk.quali.runs[id] || []; wk.quali.clock = wk.quali.clock || {};
+  wk.quali.runs[id] = wk.quali.runs[id] || []; qClock();
   const runs = wk.quali.runs[id];
   if (d.teamId !== state.teamId) {
     if (runs.length >= QUALI_RUNS) return null;
     wk.setup[id] = aiSetup(curTrack(), wk.initWet, wk.setOff, d, runs.length);
     const r = qualiLap(id, runs.length, AI_QT[runs.length] + rand(-0.8, 0.8)); runs.push(r); return r;
   }
-  const P = qPlan(id);
+  const P = plan || qPlan();
   if (!P.ok && !force) return null;
-  const r = qualiLap(id, runs.length, force && !P.ok ? Q_SESSION * 0.5 : P.fly);
-  wk.quali.clock[id] = P.ok ? P.end : Q_SESSION; runs.push(r); return r;
+  const r = qualiLap(id, runs.length, P.ok ? P.fly : Q_SESSION * 0.5); runs.push(r);
+  if (!plan) wk.quali.t = P.ok ? P.end : Q_SESSION;
+  return r;
+}
+// beide Fahrer gleichzeitig auf die Strecke
+function qualiGo() {
+  const wk = state.weekend, P = qPlan(); if (!P.ok) return null;
+  const res = {}; playerDrivers().forEach(d => { res[d.id] = qualiRun(d.id, false, P); });
+  wk.quali.t = P.end; qualiSync(); return res;
 }
 function qualiSync() {   // die KI fährt parallel – alle Läufe, die bis zur aktuellen Sessionzeit gestartet sind
   const wk = state.weekend, now = qPlayerClock();
@@ -1658,7 +1677,9 @@ function invTime(geo, tf) {   // Zeitanteil → Streckenanteil
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= tf) lo = m; else hi = m; }
   return (lo + (tf - T[lo]) / Math.max(1e-9, T[lo + 1] - T[lo])) / n;
 }
-const Q_OUT = 1700, Q_LAP = 4600, Q_IN = 700;
+const Q_OUT = 1700, Q_LAP = 4600, Q_IN = 700, Q_GAP = 450;
+const qAnimOn = id => { const A = ui.qAnim; return !!(A && A.runs[id]); };
+const qAnimRunning = id => { const A = ui.qAnim; return !!(A && A.runs[id] && A.n[id] < 3); };
 function setupQualiView() {
   const cv = $('#qCv'); if (!cv) { qView = null; return; }
   const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
@@ -1672,13 +1693,16 @@ function qLoop() {
   const A = ui.qAnim, now = performance.now();
   drawQuali(now);
   if (A) {
-    const t = now - A.t0, r = A.run;
-    if (t >= Q_OUT) {   // Sektorzeiten nacheinander freigeben
+    let changed = false;
+    A.ids.forEach((id, k) => {   // Sektorzeiten nacheinander freigeben
+      const r = A.runs[id], t = now - A.t0 - k * Q_GAP;
+      if (t < Q_OUT) return;
       const tl = (t - Q_OUT) / Q_LAP, cum = [r.sec[0], r.sec[0] + r.sec[1], r.lap].map(x => x / r.lap);
       const n = tl >= 1 ? 3 : cum.filter(x => tl >= x).length;
-      if (n !== A.n) { A.n = n; refreshWeekend(); return; }
-    }
-    if (t >= Q_OUT + Q_LAP + Q_IN) { ui.qAnim = null; refreshWeekend(); return; }
+      if (n !== A.n[id]) { A.n[id] = n; changed = true; }
+    });
+    if (changed) { refreshWeekend(); return; }
+    if (now - A.t0 >= Q_OUT + Q_LAP + Q_IN + Q_GAP * (A.ids.length - 1)) { ui.qAnim = null; refreshWeekend(); return; }
     v.raf = requestAnimationFrame(qLoop);
   }
 }
@@ -1704,21 +1728,25 @@ function drawQuali(now) {
     if (label) { ctx.font = '700 11px system-ui, sans-serif'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(label, p[0] + 7, p[1] - 6); ctx.fillStyle = '#fff'; ctx.fillText(label, p[0] + 7, p[1] - 6); }
   };
   if (!A) return;
-  const t = now - A.t0, d = drv(A.id), col = playerTeam().color;
+  const t0 = now - A.t0, col = playerTeam().color;
   // ein paar andere Autos auf ihren Runden
-  v.bg.forEach(b => dot(invTime(geo, t / Q_LAP * b.sp + b.o), b.c, false));
+  v.bg.forEach(b => dot(invTime(geo, t0 / Q_LAP * b.sp + b.o), b.c, false));
   const pitOut = PIT_OUT / TRACK_L;
-  let f;
-  if (t < Q_OUT) f = invTime(geo, timeFrac(geo, pitOut) + (1 - timeFrac(geo, pitOut)) * (t / Q_OUT) * 0.999);
-  else if (t < Q_OUT + Q_LAP) {
-    const tl = (t - Q_OUT) / Q_LAP, r = A.run, c1 = r.sec[0] / r.lap, c2 = (r.sec[0] + r.sec[1]) / r.lap;
-    const k = tl < c1 ? 0 : tl < c2 ? 1 : 2, s0 = [0, c1, c2][k], s1 = [c1, c2, 1][k], u = (tl - s0) / (s1 - s0);
-    const g0 = timeFrac(geo, k / 3), g1 = k === 2 ? 1 : timeFrac(geo, (k + 1) / 3);
-    f = invTime(geo, g0 + (g1 - g0) * u);
-  } else f = invTime(geo, Math.min(0.12, ((t - Q_OUT - Q_LAP) / Q_IN) * 0.12));
-  dot(f, col, true, d.short);
+  A.ids.forEach((id, k) => {
+    const t = t0 - k * Q_GAP, r = A.runs[id];
+    if (t < 0) return;
+    let f;
+    if (t < Q_OUT) f = invTime(geo, timeFrac(geo, pitOut) + (1 - timeFrac(geo, pitOut)) * (t / Q_OUT) * 0.999);
+    else if (t < Q_OUT + Q_LAP) {
+      const tl = (t - Q_OUT) / Q_LAP, c1 = r.sec[0] / r.lap, c2 = (r.sec[0] + r.sec[1]) / r.lap;
+      const s = tl < c1 ? 0 : tl < c2 ? 1 : 2, s0 = [0, c1, c2][s], s1 = [c1, c2, 1][s], u = (tl - s0) / (s1 - s0);
+      const g0 = timeFrac(geo, s / 3), g1 = s === 2 ? 1 : timeFrac(geo, (s + 1) / 3);
+      f = invTime(geo, g0 + (g1 - g0) * u);
+    } else f = invTime(geo, Math.min(0.12, ((t - Q_OUT - Q_LAP) / Q_IN) * 0.12));
+    dot(f, col, true, drv(id).short);
+  });
   ctx.font = '700 11px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.85)';
-  ctx.fillText(t < Q_OUT ? '🔄 Aufwärmrunde' : t < Q_OUT + Q_LAP ? '⏱️ Schnelle Runde' : '🏁 Zurück an die Box', 8, H - 8);
+  ctx.fillText(t0 < Q_OUT ? '🔄 Aufwärmrunde' : t0 < Q_OUT + Q_LAP + Q_GAP ? '⏱️ Schnelle Runde' : '🏁 Zurück an die Box', 8, H - 8);
 }
 function setupWkView() {
   if (ui.wkStep === 'info') drawMini('wkCv', curTrack());
@@ -1730,42 +1758,42 @@ function wkStepper(Q) {
 }
 function qualiCard() {
   const wk = state.weekend, Q = wk.quali, tr = curTrack(), S = trackSectors(tr), pds = playerDrivers(), an = ui.qAnim;
-  const vis = id => { const r = Q.runs[id] || []; return an && an.id === id ? r.slice(0, -1) : r; };
+  const vis = id => { const r = Q.runs[id] || []; return qAnimOn(id) ? r.slice(0, -1) : r; };
   const bestOf = id => { const r = vis(id); return r.length ? r.reduce((b, x) => x.lap < b.lap ? x : b) : null; };
   const secBest = [0, 1, 2].map(k => Math.min(1e9, ...wk.lineup.flatMap(id => vis(id).map(r => r.sec[k]))));
   const pb = id => [0, 1, 2].map(k => Math.min(1e9, ...vis(id).map(r => r.sec[k])));
   const cls = (id, r, k) => r.sec[k] <= secBest[k] + 1e-9 ? 'sp' : r.sec[k] <= pb(id)[k] + 1e-9 ? 'sg' : 'sy';
   const board = wk.lineup.map(id => ({ id, b: bestOf(id) })).filter(x => x.b).sort((a, b) => a.b.lap - b.b.lap), lead = board.length ? board[0].b.lap : 0;
   const blk = d => {
-    const runs = Q.runs[d.id] || [], su = wk.setup[d.id], last = runs[runs.length - 1], on = an && an.id === d.id && an.n < 3, pos = board.findIndex(x => x.id === d.id);
+    const runs = Q.runs[d.id] || [], su = wk.setup[d.id], last = runs[runs.length - 1], on = qAnimRunning(d.id), nS = on ? an.n[d.id] : 3, pos = board.findIndex(x => x.id === d.id);
     const lastH = !last ? '<div class="small muted qnone">Noch keine Runde gefahren.</div>'
-      : `<div class="qlast">${[0, 1, 2].map(k => on && k >= an.n ? `<span class="sec sx">S${k + 1} …</span>` : `<span class="sec ${on ? 'sy' : cls(d.id, last, k)}">S${k + 1} ${fmtNum(last.sec[k], 3)}</span>`).join('')}<b>${on ? '⏱️' : fmtLap(last.lap)}</b></div>
+      : `<div class="qlast">${[0, 1, 2].map(k => on && k >= nS ? `<span class="sec sx">S${k + 1} …</span>` : `<span class="sec ${on ? 'sy' : cls(d.id, last, k)}">S${k + 1} ${fmtNum(last.sec[k], 3)}</span>`).join('')}<b>${on ? '⏱️' : fmtLap(last.lap)}</b></div>
         ${on ? '<div class="qmsg muted">… Runde läuft …</div>' : last.traffic >= 0 ? `<div class="qmsg">🚗 In S${last.traffic + 1} im Verkehr aufgehalten – die Runde ist nicht aussagekräftig.</div>` : ''}`;
     return `<div class="qdrv"><div class="qhead"><b>${esc(d.name)}</b><span>${pos >= 0 ? 'P' + (pos + 1) + ' · ' + fmtLap(board[pos].b.lap) : 'noch ohne Zeit'}</span></div>
-      <div class="qset"><span>🪽 Abtrieb</span><div class="seg">${[-1, 0, 1].map(v => `<button data-act="qset" data-id="${d.id}" data-k="a" data-v="${v}" class="${su.a === v ? 'on' : ''}" ${Q.done ? 'disabled' : ''}>${AERO_N[v]}</button>`).join('')}</div></div>
-      <div class="qset"><span>🔩 Fahrwerk</span><div class="seg">${[-1, 0, 1].map(v => `<button data-act="qset" data-id="${d.id}" data-k="s" data-v="${v}" class="${su.s === v ? 'on' : ''}" ${Q.done ? 'disabled' : ''}>${SUSP_N[v]}</button>`).join('')}</div></div>
+      <div class="qset"><span>🪽 Abtrieb</span><div class="seg">${[-1, 0, 1].map(v => `<button data-act="qset" data-id="${d.id}" data-k="a" data-v="${v}" class="${su.a === v ? 'on' : ''}" ${Q.done || an ? 'disabled' : ''}>${AERO_N[v]}</button>`).join('')}</div></div>
+      <div class="qset"><span>🔩 Fahrwerk</span><div class="seg">${[-1, 0, 1].map(v => `<button data-act="qset" data-id="${d.id}" data-k="s" data-v="${v}" class="${su.s === v ? 'on' : ''}" ${Q.done || an ? 'disabled' : ''}>${SUSP_N[v]}</button>`).join('')}</div></div>
       ${lastH}
-      ${runs.length > 1 && !on ? `<div class="qhist">${runs.slice(0, an && an.id === d.id ? -1 : undefined).map((r, i) => `<span>R${i + 1}: ${AERO_N[r.a]}/${SUSP_N[r.s]} · ${fmtLap(r.lap)}</span>`).join('')}</div>` : ''}
-      ${Q.done ? '' : (() => { const P = qPlan(d.id), left = Q_SESSION - (an && an.id === d.id ? an.c0 : qClock(d.id));
-        return `<div class="qclock"><span>⏱️ Sessionzeit</span><div class="bar"><i style="width:${clamp(left / Q_SESSION * 100, 0, 100)}%"></i></div><b>${fmtMin(left)}</b></div>
-        <button class="btn ${P.ok ? 'primary' : ''} wide" data-act="qrun" data-id="${d.id}" ${!P.ok || an ? 'disabled' : ''}>${P.ok ? '🏁 Rausschicken · ' + (P.chg ? '🔧 Umbau ' + fmtMin(P.chg) + ' + ' : '') + 'Runde ≈ ' + fmtMin(P.end - P.start) : '🏁 Zeit abgelaufen – keine Runde mehr möglich'}</button>`; })()}
+      ${runs.length > 1 && !on ? `<div class="qhist">${runs.slice(0, qAnimOn(d.id) ? -1 : undefined).map((r, i) => `<span>R${i + 1}: ${AERO_N[r.a]}/${SUSP_N[r.s]} · ${fmtLap(r.lap)}</span>`).join('')}</div>` : ''}
     </div>`;
   };
-  const sel = pds[clamp(ui.qSel || 0, 0, pds.length - 1)];
+  const P = qPlan(), left = Q_SESSION - (an ? an.c0 : qClock());
+  const goBox = Q.done ? '' : `<div class="qclock"><span>⏱️ Sessionzeit</span><div class="bar"><i style="width:${clamp(left / Q_SESSION * 100, 0, 100)}%"></i></div><b>${fmtMin(left)}</b></div>
+      <button class="btn ${P.ok ? 'primary' : ''} big wide" data-act="qgo" ${!P.ok || an ? 'disabled' : ''}>${an ? '⏱️ Deine Fahrer sind auf der Strecke …' : P.ok ? '🏁 Beide rausschicken · ' + (P.chg ? '🔧 Umbau ' + fmtMin(P.chg) + ' + ' : '') + 'Runde ≈ ' + fmtMin(P.end - P.start) : '🏁 Zeit abgelaufen – keine Runde mehr möglich'}</button>`;
   const mine = new Set(pds.map(d => d.id)), shown = ui.qAll ? board : board.filter((x, i) => i < 5 || mine.has(x.id));
   return `<section class="card qtrack"><canvas id="qCv" class="qcv"></canvas>
       <div class="qsecs">${S.map((x, i) => `<span><b>S${i + 1}</b> ${secKind(x)}</span>`).join('')}</div></section>
     <section class="card qcard">
-    ${pds.length > 1 ? `<div class="seg qsel">${pds.map((d, i) => { const n = (Q.runs[d.id] || []).length; return `<button data-act="qsel" data-v="${i}" class="${d === sel ? 'on' : ''}">${esc(lastName(d.name))} <small>${n} Rd · ${fmtMin(Q_SESSION - (an && an.id === d.id ? an.c0 : qClock(d.id)))}</small></button>`; }).join('')}</div>` : ''}
-    ${blk(sel)}
-    ${an && an.n < 3 ? `<button class="btn sm wide" data-act="qskip">⏩ Runde vorspulen</button>` : ''}
+    <p class="muted small" style="margin:0 0 8px">Stell das Setup für beide Fahrer ein und schick sie gemeinsam raus – die Sessionzeit läuft für beide gleich.</p>
+    ${pds.map(blk).join('')}
+    ${goBox}
+    ${an ? `<button class="btn sm wide" data-act="qskip" style="margin-top:8px">⏩ Runde vorspulen</button>` : ''}
     </section>
     <section class="card"><div class="cap">Zeitenliste${Q.done ? ' · Qualifying beendet' : ''}</div>
     <div class="qboard">${shown.map(x => { const i = board.indexOf(x); return [x, i]; }).map(([x, i]) => { const d = drv(x.id), t = team(d.teamId); return `<div class="qrow${t.id === state.teamId ? ' me' : ''}"><span class="p">${i + 1}</span><span class="tc" style="background:${t.color}"></span><span class="n">${esc(d.name.split(' ')[0][0] + '. ' + lastName(d.name))}</span>${[0, 1, 2].map(k => `<span class="sec ${x.b.sec[k] <= secBest[k] + 1e-9 ? 'sp' : 'sn'}">${fmtNum(x.b.sec[k], 2)}</span>`).join('')}<span class="g">${i === 0 ? fmtLap(x.b.lap) : '+' + (x.b.lap - lead).toFixed(3)}</span></div>`; }).join('') || '<p class="small muted">Noch keine Zeiten – schick deine Fahrer raus.</p>'}</div>
     ${board.length > shown.length || ui.qAll ? `<button class="btn sm wide" data-act="qall">${ui.qAll ? '▴ Weniger anzeigen' : '▾ Alle ' + board.length + ' Zeiten'}</button>` : ''}
   </section>
   ${Q.done ? `<button class="btn primary big wide" data-act="wkstep" data-v="grid">Weiter zum Start ›</button>` : `<button class="btn primary big wide" data-act="qend" ${an ? 'disabled' : ''}>🏁 Qualifying beenden ›</button>`}
-  <p class="muted small center">Jeder Fahrer hat ${Q_SESSION} Minuten Sessionzeit. Eine Runde (raus, schnelle Runde, rein) dauert gut 4 Minuten, jeder Setup-Umbau kostet ${fmtMin(Q_CHG)} extra. Die Strecke wird mit der Zeit schneller – späte Runden lohnen sich. Das Setup gilt danach auch im Rennen (Parc fermé) – nur den Abtrieb kannst du beim Boxenstopp ändern.</p>`;
+  <p class="muted small center">Die Session dauert ${Q_SESSION} Minuten. Eine Runde (raus, schnelle Runde, rein) dauert gut 4 Minuten, ein Setup-Umbau kostet ${fmtMin(Q_CHG)} extra (beide Autos werden gleichzeitig umgebaut). Die Strecke wird mit der Zeit schneller – späte Runden lohnen sich. Das Setup gilt danach auch im Rennen (Parc fermé).</p>`;
 }
 
 /* =========================================================
@@ -1789,7 +1817,7 @@ function initRace() {
   race = {
     tr, geo: trackGeo(tr), setOff: wk.setOff || { a: 0, s: 0 }, L: TRACK_L, total: tr.laps, time: 0, cars: [], sc: { active: false, endLap: 0 }, vsc: { active: false, until: 0, ending: false },
     wet: wk.initWet, plan: wk.plan, wasWet: wk.initWet > 0.25, raining: rainAt(wk.plan, 0) > 0,
-    chequered: false, done: false, log: [], speedIdx: 1, paused: false, fastest: { time: 1e9, car: null }, sb: [1e9, 1e9, 1e9],
+    chequered: false, done: false, log: [], speedIdx: 1, paused: false, lights: { t: 0, out: 4.2 + rand(0.3, 1.6) }, fastest: { time: 1e9, car: null }, sb: [1e9, 1e9, 1e9],
     overtakes: 0, order: { type: 'free', yielder: null }, notes: [],
   };
   wk.grid.forEach((g, i) => {
@@ -1945,7 +1973,7 @@ function step(dt) {
     // Windschatten macht auch gleich schnelle Autos zu Angreifern
     const effPace = c.pace * (1 + 0.002 * (c.slip || 0));
     if (c.cd > 0 || effPace <= ahead.pace || (!zone && !lapping)) { c.v = ahead.v * 0.999; continue; }
-    let p = lapping ? 0.92 : clamp(0.07 + ((effPace - ahead.pace) / ahead.pace) * 24 * R.tr.ovt + 0.015 * (c.slip || 0), 0.03, 0.75);
+    let p = lapping ? 0.92 : clamp(0.02 + ((effPace - ahead.pace) / ahead.pace) * 7 * R.tr.ovt + 0.015 * (c.slip || 0), 0.015, 0.35);
     if (!lapping) p *= STYLE_ATT[c.style] * STYLE_DEF[ahead.style];
     const blocking = ahead.block && !lapping;
     if (blocking) p *= 0.3;
@@ -1956,7 +1984,7 @@ function step(dt) {
       else if (!lapping) onOvertake(c, ahead);
       if (!lapping) contact(c, ahead, false);
     } else {
-      c.cd = 2.5;
+      c.cd = lapping ? 2.5 : 4;
       c.v = ahead.v * 0.999;
       if (blocking) defendBlock(ahead, c);
       if (!lapping) contact(c, ahead, true);
@@ -2049,7 +2077,7 @@ function passVisual(c, ahead, gap) {
   c.passT = 2.2; ahead.passSide = -c.passSide; ahead.passT = 1.4;
 }
 /* ---------- Boxengasse ---------- */
-function makePlan(c, tyre) { return { tyre, wing: bestSetup(race.tr, race.wet, race.setOff).a, repair: c.dmg > 0.15 }; }
+function makePlan(c, tyre) { return { tyre, wing: c.wing, repair: c.dmg > 0.15 }; }
 function autoTyre(c) { const id = idealFor(race.wet); return id === 'D' ? chooseDry(c, race.total - c.lap) : id; }
 function enterPitLane(c) {
   c.pit = { ph: 'in', box: boxPos(c.team.id), t: 0, total: 0, v0: Math.max(PIT_V, c.v) }; c.pitSec = true;
@@ -2179,9 +2207,15 @@ function lapEvents(c) {
     let pErr = (0.003 + (100 - (c.d.cons - off)) * 0.0004) * (1.25 - (c.engR - off * 0.6) / 200);
     if (c.mode === 'push') pErr *= 1.15 + 0.6 * c.wear; else if (c.mode === 'save') pErr *= 0.6;
     pErr += dry ? w * w * 0.35 : w * 0.02;
-    if (c.wear > 0.85) pErr += 0.04;
+    const worn = Math.max(0, c.wear - TYRE_CLIFF);   // je weiter über der Klippe, desto gefährlicher
+    pErr += worn * worn * 0.7;
+    // kleiner Rutscher: kostet etwas Zeit
+    if (c.wear > 0.45 && Math.random() < (c.wear - 0.45) * 0.35 * (c.mode === 'push' ? 1.5 : 1)) {
+      const sl = rand(0.4, 1.3); c.stall += sl;
+      if (c.isP) log('〰️ ' + lastName(c.d.name) + ' rutscht weit raus – abgefahrene Reifen (−' + fmtNum(sl, 1) + ' s)', 'bad');
+    }
     if (Math.random() < pErr) {
-      const crashP = dry && w > 0.3 ? 0.3 : 0.1;
+      const crashP = (dry && w > 0.3 ? 0.3 : 0.1) + worn * 0.5;
       if (Math.random() < crashP) {
         c.crashed = true; c.injury = Math.random() < 0.2 ? randi(1, 2) : 0;
         retire(c, 'Unfall');
@@ -2195,10 +2229,14 @@ function lapEvents(c) {
       log(txt, c.isP ? 'bad' : '');
     }
   }
-  if (c.wear >= 0.92 && Math.random() < 0.3) {
-    c.stall += 12; c.wear = 1;
+  if (isDry(c.tyre) && c.wear > 0.7 && !neutral() && Math.random() < (c.wear - 0.7) * 0.55) {
+    if (Math.random() < 0.18) {   // Reifen platzt, Auto schwer beschädigt
+      log('💥 Reifenplatzer bei ' + lastName(c.d.name) + ' – das Auto ist zu stark beschädigt!', c.isP ? 'bad' : '');
+      retire(c, 'Reifenplatzer'); neutralize(0.15, 0.35); return;
+    }
+    c.stall += rand(9, 14); c.wear = 1; c.dmg = Math.min(1.5, c.dmg + rand(0.05, 0.3));
     if (!c.plan) c.plan = makePlan(c, autoTyre(c));
-    log('💥 Reifenschaden bei ' + lastName(c.d.name) + '!', c.isP ? 'bad' : '');
+    log('💥 Reifenschaden bei ' + lastName(c.d.name) + ' – schleppt sich an die Box!', c.isP ? 'bad' : '');
   }
   let pM = 0.0008 + (100 - (c.team.car.rel - lvlOff() * 0.5)) * 0.00005;
   if (c.isP && state.legacy && state.legacy.k === 'unrel') pM *= 1.6;
@@ -2373,7 +2411,7 @@ function finishRace() {
   const win = cls[0];
   const rows = cls.map((c, i) => {
     let gap;
-    if (c.dnf) gap = 'Ausfall · ' + c.dnf;
+    if (c.dnf) gap = 'DNF · ' + c.dnf;
     else if (i === 0) gap = fmtRaceTime(c.finishTime + c.pen);
     else if (c.lap < win.lap) gap = '+' + (win.lap - c.lap) + (win.lap - c.lap === 1 ? ' Runde' : ' Runden');
     else gap = '+' + fmtNum((c.finishTime + c.pen) - (win.finishTime + win.pen), 3) + ' s';
@@ -2441,11 +2479,25 @@ function resizeRace() {
 }
 window.addEventListener('resize', () => { resizeRace(); if (ui.screen === 'hq' && ui.tab === 'home' && state) drawMini('miniCv', curTrack()); });
 
+function updateLights() {
+  const el = $('#lights'); if (!el) return;
+  const Lt = race.lights;
+  if (!Lt) { el.classList.add('hidden'); return; }
+  const on = Lt.t >= Lt.out ? 0 : Math.min(5, Math.floor(Lt.t / 0.8));
+  el.classList.remove('hidden'); el.classList.toggle('go', Lt.t >= Lt.out);
+  if (raceView) el.style.left = (raceView.tw + (raceView.W - raceView.tw) / 2) + 'px';   // mittig über der Strecke, nicht über dem Zeitenturm
+  el.querySelectorAll('i').forEach((x, k) => x.classList.toggle('on', k < on));
+}
 function frame(t) {
   if (!raceView || ui.screen !== 'race') return;
   const realDt = Math.min(0.1, Math.max(0, (t - raceView.lastT) / 1000));
   raceView.lastT = t;
-  if (!race.paused && !race.done) {
+  const Lt = race.lights;
+  if (Lt && !race.paused) {   // Startampel: 5 rote Lichter, dann "Lights out"
+    Lt.t += realDt; updateLights();
+    if (Lt.t >= Lt.out + 0.9) { race.lights = null; updateLights(); }
+  }
+  if (!race.paused && !race.done && !(Lt && Lt.t < Lt.out)) {
     let simDt = realDt * SPEEDS[race.speedIdx];
     while (simDt > 1e-6 && !race.done) { const h = Math.min(0.1, simDt); step(h); simDt -= h; }
   }
@@ -2625,22 +2677,24 @@ function buildCtrl() {
   <div id="doneBox" class="donebox hidden"><button class="btn primary big" data-act="finish">🏁 Ergebnis ansehen</button></div>`;
 }
 
+const TYRE_COL = { S: '#e53935', M: '#fdd835', H: '#f5f5f5', I: '#43a047', W: '#1e88e5' };
+const tyreRing = c => `<span class="tring" style="--p:${Math.round((1 - c.wear) * 100)}%;--c:${TYRE_COL[c.tyre]}"><b>${c.tyre}</b></span>`;
 function updateTower(order) {
   const el = $('#tower'); if (!el || !ui.tower) return;
   const R = race, lead = order[0];
   let h = `<div class="tw-h" data-act="towermode">${ui.towerMode === 'lead' ? 'Abstand' : 'Intervall'} ⇄<span class="tw-k">Stopps</span></div>`;
   order.forEach((c, i) => {
     let g, cls = '';
-    if (c.dnf) g = 'AUS';
+    if (c.dnf) g = 'DNF';
     else if (c.pit) { g = c.pit.ph === 'in' || c.pit.ph === 'out' ? 'BOX' : 'STOPP'; cls = 'pit'; }
-    else if (i === 0) g = c.finished ? '🏁' : 'Spitze';
+    else if (i === 0) g = c.finished ? '🏁' : '0,0';
     else {
       const ref = ui.towerMode === 'lead' ? lead : order[i - 1];
       if (c.finished && ref.finished) g = c.lap < ref.lap ? '+' + (ref.lap - c.lap) + ' Rd' : '+' + fmtNum(c.finishTime - ref.finishTime, 1);
       else if (ref.dnf) g = '';
       else { const dd = ref.dist - c.dist; g = dd >= R.L ? '+' + Math.floor(dd / R.L) + ' Rd' : '+' + fmtNum(tgap(ref, c), 1); }
     }
-    h += `<div class="tw-r${c.isP ? ' me' : ''}${c.dnf ? ' out' : ''}"><span class="p">${i + 1}</span><i style="background:${c.team.color}"></i><span class="n">${c.d.short}</span><span class="g ${cls}">${g}</span><span class="tyre xs ${c.tyre}">${c.tyre}</span><span class="sto">${c.stops}</span></div>`;
+    h += `<div class="tw-r${c.isP ? ' me' : ''}${c.dnf ? ' out' : ''}"><span class="p">${i + 1}</span><i style="background:${c.team.color}"></i><span class="n">${c.d.short}</span><span class="g ${cls}">${g}</span>${tyreRing(c)}<span class="sto">${c.stops}</span></div>`;
   });
   el.innerHTML = h;
 }
@@ -2730,7 +2784,7 @@ const SHEETS = {
       <p class="muted small">${STYLE_DESC[c.style]}</p>
       <div class="cap">Spezialauftrag</div>
       <button class="opt ${c.block ? 'on' : ''}" data-act="block" data-i="${i}"><b>🛡️ Hintermann aufhalten${c.block ? ' · AKTIV' : ''}</b><small>Fährt bewusst langsamer und macht die Tür zu – z. B. damit der Teamkollege vorne Abstand gewinnt. Gegner kommen deutlich schwerer vorbei. Aber: kostet eigene Zeit und Reifen, mehr Kontaktgefahr, Strafen-Risiko – und ein viel schnellerer Gegner kommt trotzdem durch.</small></button>
-      <div class="sh-info">⛽ Sprit-Reserve: <b class="${fuelMargin(c) < 0 ? 'neg' : 'pos'}">${fmtSigned(fuelMargin(c), 2)} Runden</b> · 🪽 ${AERO_N[c.wing]} (optimal ${AERO_N[bestSetup(race.tr, race.wet, race.setOff).a]})${c.dmg > 0.04 ? ' · <span class="neg">Schaden −' + fmtNum(c.dmg * 1.2, 1) + ' s/Rd</span>' : ''}</div>
+      <div class="sh-info">⛽ Sprit-Reserve: <b class="${fuelMargin(c) < 0 ? 'neg' : 'pos'}">${fmtSigned(fuelMargin(c), 2)} Runden</b> · 🪽 ${AERO_N[c.wing]} · 🔩 ${SUSP_N[c.susp]}${c.dmg > 0.04 ? ' · <span class="neg">Schaden −' + fmtNum(c.dmg * 1.2, 1) + ' s/Rd</span>' : ''}</div>
       <div class="cap">Strategie</div>
       <button class="btn wide ${c.auto ? 'primary' : ''}" data-act="auto" data-i="${i}">${c.auto ? '🤖 KI-Strategie aktiv – tippen zum Ausschalten' : '🤖 KI übernimmt Reifen, Stopps & Modi'}</button>
       <button class="btn wide" data-act="closesheet">Fertig</button>`;
@@ -2773,8 +2827,6 @@ const SHEETS = {
     return sheetHead('🔧 Boxenstopp · ' + esc(c.d.name)) + `
       <div class="muted small">Aktuell: ${TYRE[c.tyre].name} · ${Math.round((1 - c.wear) * 100)} % · ${c.lap - c.stintStart} Runden alt · noch ${remain} Runden · Rennen pausiert ⏸</div>
       <div class="cap">Reifen</div><div class="tgrid">${cards}</div>${ruleHint}
-      <div class="cap">🪽 Abtrieb <span class="muted">· jetzt optimal: ${AERO_N[rec]}</span></div>
-      <div class="seg wing">${[-1, 0, 1].map(w => `<button data-act="pdw" data-v="${w}" class="${d.wing === w ? 'on' : ''}${w === rec ? ' rec' : ''}">${AERO_N[w]}</button>`).join('')}</div>
       <div class="cap">Reparatur</div>
       ${c.dmg > 0.04 ? `<button class="opt ${d.repair ? 'on' : ''}" data-act="pdr"><b>🔧 Frontflügel tauschen (+5–7 s)</b><small>Der Schaden kostet aktuell ${fmtNum(c.dmg * 1.2, 1)} s pro Runde.</small></button>` : '<p class="muted small">✅ Kein Schaden am Auto.</p>'}
       <div class="pitsum">⏱ Zeitverlust ≈ <b>${fmtNum(loss, 1)} s</b>${R.sc.active ? ' (Safety-Car!)' : ''} · Wiedereinstieg ≈ <b>P${rj.p}</b>${rj.ahead ? ' hinter ' + esc(lastName(rj.ahead.d.name)) : ''}<br><small>${passed ? 'Einfahrt verpasst – Stopp in der nächsten Runde' : 'Boxeneinfahrt in ' + fmtNum(mod(-PIT_IN - rel, R.L) / 1000, 1) + ' km'}</small></div>
@@ -2899,7 +2951,7 @@ const R_SCREENS = {
         }).join('')}
         <div class="tips">
           <div><span class="tyre S">S</span> Weich ≈ ${stintLaps(tr, pds[0], 'S')} Rd. · <span class="tyre M">M</span> Mittel ≈ ${stintLaps(tr, pds[0], 'M')} Rd. · <span class="tyre H">H</span> Hart ≈ ${stintLaps(tr, pds[0], 'H')} Rd.</div>
-          <div><span class="tyre S">S</span> 2 s/Rd schneller als <span class="tyre M">M</span> · <span class="tyre H">H</span> 1,4 s/Rd langsamer. Ab ca. 60 % Abnutzung (Balken rot) bricht der Reifen ein – bis zu 5–10 s pro Runde.</div>
+          <div><span class="tyre S">S</span> 1,3 s/Rd schneller als <span class="tyre M">M</span> · <span class="tyre H">H</span> 0,9 s/Rd langsamer. Ab ca. 60 % Abnutzung (Balken rot) bricht der Reifen ein – bis zu 5–10 s pro Runde, und Rutscher, Dreher und Reifenplatzer werden immer wahrscheinlicher. Überholen ist schwer: Streckenposition zählt!</div>
           <div>🔥 Attacke −0,8 s/Rd, aber 60 % mehr Reifenverschleiß · 🧊 Schonen +0,8 s/Rd, 40 % weniger Verschleiß.</div>
           <div><span class="tyre I">I</span> feuchte Strecke · <span class="tyre W">W</span> nasse Strecke</div>
           <div class="rule">📋 Bleibt es trocken, muss jeder Fahrer zwei verschiedene Trockenmischungen fahren – sonst <b>+20 s</b>.</div>
@@ -2921,7 +2973,7 @@ const R_SCREENS = {
   race() {
     return `<div class="race">
       <div class="rbar">
-        <div class="lapc"><small>Runde</small><b id="rLap"></b></div>
+        <div class="lapc"><small class="trn">${esc(race.tr.name)}</small><b><span class="rl">Rd</span> <span id="rLap"></span></b></div>
         <div id="rWeather" class="weather"></div>
         <div class="spd">
           <button id="pauseBtn" data-act="pause">⏸</button>
@@ -2932,6 +2984,7 @@ const R_SCREENS = {
         <canvas id="trackCv"></canvas>
         <div id="tower" class="tower${ui.tower ? '' : ' hidden'}"></div>
         <div id="scBanner" class="scb hidden">SAFETY-CAR</div>
+        <div id="lights" class="lights${race.lights ? '' : ' hidden'}"><div class="lamps">${'<i></i>'.repeat(5)}</div><b>LIGHTS OUT – LOS!</b></div>
         <div class="tools">
           <button data-act="towertoggle" title="Zeitenturm">📋</button>
           <button data-act="cam" id="camBtn" title="Kamera">🎥</button>
@@ -3124,16 +3177,16 @@ const HQ_TABS = {
     const inW = CAL_WEEKS[state.round] - state.week;
     const exp = state.round >= 10 ? expiring() : [];
     // schlankes Startmenü: nächstes Rennen, Themen-Kacheln, nur wichtige Hinweise
-    const alerts = [state.offers.length ? `📨 <b>${state.offers.length} Transferangebot${state.offers.length > 1 ? 'e' : ''}</b> – im Markt ansehen` : '',
-      state.inv.offer ? '🤝 <b>Investor</b> wartet auf Antwort – im Büro' : '',
-      exp.length ? `⚠️ Verträge laufen aus: ${exp.map(x => esc(lastName(x.name))).join(', ')} – im Team verlängern` : ''].filter(Boolean);
+    const alerts = [state.offers.length ? ['market', `📨 <b>${state.offers.length} Transferangebot${state.offers.length > 1 ? 'e' : ''}</b> eingegangen – ansehen ›`] : null,
+      state.inv.offer ? ['office', '🤝 <b>Investor</b> wartet auf Antwort – ansehen ›'] : null,
+      exp.length ? ['team', `⚠️ Verträge laufen aus: ${exp.map(x => esc(lastName(x.name))).join(', ')} – verlängern ›`] : null].filter(Boolean);
     return `${minusCard()}<section class="card next">
         <div class="cap">Nächstes Rennen · ${state.round + 1}/${state.calendar.length} · ${inW > 0 ? 'in ' + inW + (inW === 1 ? ' Woche' : ' Wochen') : 'diese Woche'}</div>
         <div class="nexttop"><canvas id="miniCv" class="mini sm"></canvas><div><h2>${esc(tr.name)}</h2><div class="muted">${esc(tr.country)} · ${tr.laps} Runden · Regen ${Math.round(tr.rain * 100)} %</div></div></div>
         <button class="btn primary big wide" data-act="weekend">${state.weekend ? 'Weiter zum Rennwochenende ›' : 'Zum Rennwochenende ›'}</button>
       </section>
       ${boardCard(true)}
-      ${alerts.length ? `<section class="card alerts">${alerts.map(a => `<div>${a}</div>`).join('')}</section>` : ''}
+      ${alerts.length ? `<section class="card alerts">${alerts.map(a => `<button class="alert" data-act="tab" data-tab="${a[0]}">${a[1]}</button>`).join('')}</section>` : ''}
       ${overviewTiles()}
       ${rep ? '' : `<section class="card"><div class="cap">Willkommen, Teamchef!</div><p class="muted small">Tippe auf eine Kachel, um zu einem Bereich zu springen – oder nutze die Leiste unten. Mit <b>‹</b> oben links kommst du jederzeit zurück zur Zentrale.</p></section>`}`;
   },
@@ -3189,7 +3242,7 @@ const HQ_TABS = {
       const refused = x.refused === rk;
       return `<button class="mrow${refused ? ' refused' : ''}" data-act="deal" data-id="${x.id}"><span class="rt ${rateCls(r)}">${r}</span><span class="mi"><b>${esc(x.name)}</b><small>${role} · ${x.age} J. · ${x.nat}${extra}</small><small>${t ? `<i class="tdot" style="background:${t.color}"></i>${esc(t.name)} · bis S${x.contract}` : '<span class="pos">Vertragsfrei</span>'}${refused ? ' · <span class="neg">lehnt ab</span>' : ''}</small></span><span class="mr"><b>${fmtMoney(dem)}</b><small>pro Jahr</small><small>${fee ? 'Ablöse ' + fmtMoney(fee) : 'ablösefrei'}</small></span></button>`;
     }).join('');
-    return `<section class="card"><div class="seg">${Object.keys(kinds).map(k => `<button data-act="mkt" data-v="${k}" class="${ui.mkt === k ? 'on' : ''}">${kinds[k]}</button>`).join('')}</div>
+    return `${offersCard()}<section class="card"><div class="seg">${Object.keys(kinds).map(k => `<button data-act="mkt" data-v="${k}" class="${ui.mkt === k ? 'on' : ''}">${kinds[k]}</button>`).join('')}</div>
       <div class="seg" style="margin-top:6px"><button data-act="mktfree" data-v="0" class="${!ui.mktFree ? 'on' : ''}">Alle</button><button data-act="mktfree" data-v="1" class="${ui.mktFree ? 'on' : ''}">Nur vertragsfrei</button></div>
       <p class="muted small" style="margin:8px 0 0">Budget ${fmtMoney(state.money)} · Tippe auf eine Person, um ein Angebot zu machen. Spieler anderer Teams kosten Ablöse.</p></section>
       <div class="mlist">${rows || '<p class="muted">Niemand gefunden.</p>'}</div>`;
@@ -3245,7 +3298,7 @@ const HQ_TABS = {
           ${PARTS[area].map(part => {
             const running = state.projects.find(p => p.part === part[0]);
             const sp = partSpec(area, part), ex = partSpec(area, part, true);
-            return `<div class="part"><div class="pt"><b>${part[1]}</b><small>+${fmtNum(sp.gain, 1)} · ${sp.weeks} ${sp.weeks === 1 ? 'Woche' : 'Wochen'} · ${fmtMoney(sp.cost)}</small></div>
+            return `<div class="part"><div class="pt"><b>⬆️ Upgrade</b><small>+${fmtNum(sp.gain, 1)} · ${sp.weeks} ${sp.weeks === 1 ? 'Woche' : 'Wochen'} · ${fmtMoney(sp.cost)}</small></div>
               ${running ? '<span class="tag pit">in Arbeit</span>' : `<div class="pb"><button class="btn sm" data-act="build" data-a="${area}" data-p="${part[0]}" ${busy || capped || state.money < sp.cost ? 'disabled' : ''}>Bauen</button><button class="btn sm" data-act="build" data-a="${area}" data-p="${part[0]}" data-x="1" ${busy || capped || state.money < ex.cost ? 'disabled' : ''}>⚡ ${ex.weeks} Wo. · ${fmtNum(ex.cost / M, 1)}</button></div>`}</div>`;
           }).join('')}</section>`;
       }).join('')}
@@ -3431,7 +3484,7 @@ const ACT = {
     const c = pcs()[+d.i]; if (!c) return;
     ui.pitDraft = {
       tyre: c.plan ? c.plan.tyre : autoTyre(c),
-      wing: c.plan ? c.plan.wing : c.wing,
+      wing: c.wing,
       repair: c.plan ? c.plan.repair : c.dmg > 0.15,
     };
     if (!ui.sheet || ui.sheet.kind !== 'pit') ui.pitPrevPaused = race.paused;
@@ -3440,7 +3493,6 @@ const ACT = {
     updateRaceUI();
   },
   pdt(d) { ui.pitDraft.tyre = d.t || null; renderSheet(); },
-  pdw(d) { ui.pitDraft.wing = +d.v; renderSheet(); },
   pdr() { ui.pitDraft.repair = !ui.pitDraft.repair; renderSheet(); },
   pdconfirm() {
     const c = pcs()[ui.sheet.i], dr = ui.pitDraft;
@@ -3461,6 +3513,7 @@ const ACT = {
     const was = race.paused; race.paused = true;
     askConfirm('⏭️ Rennen überspringen?', 'Das Rennen wird bis zur Zielflagge durchgerechnet. Deine Fahrer fahren dann mit <b>KI-Strategie</b> (Boxenstopps, Reifen, Fahrmodus).', '⏭️ Bis zum Ende simulieren', () => {
       race.cars.forEach(c => { if (c.isP) c.auto = true; });
+      race.lights = null; updateLights();
       let guard = 0;
       while (!race.done && guard++ < 400000) step(0.1);
       race.paused = was; updateRaceUI();
@@ -3509,13 +3562,14 @@ const ACT = {
   swing(d) { state.weekend.wings[d.id] = +d.v; save(); refreshWeekend(); },
   startrace() { if (state.weekend && state.weekend.quali && !state.weekend.quali.done) finishQuali(); ui.qAnim = null; save(); initRace(); ui.follow = -1; show('race'); },
   qset(d) { const wk = state.weekend; if (!wk || wk.quali.done || ui.qAnim) return; wk.setup[d.id][d.k] = +d.v; save(); refreshWeekend(); },
-  qrun(d) {
+  qgo() {
     const wk = state.weekend; if (!wk || wk.quali.done || ui.qAnim) return;
-    const c0 = qClock(d.id), r = qualiRun(d.id); if (!r) return;
-    qualiSync();
+    const c0 = qClock(), runs = qualiGo(); if (!runs) return;
     save();
-    ui.qAnim = { id: d.id, n: 0, t0: performance.now(), run: r, c0 }; refreshWeekend();
+    const ids = Object.keys(runs), n = {}; ids.forEach(id => { n[id] = 0; });
+    ui.qAnim = { ids, runs, n, t0: performance.now(), c0 }; refreshWeekend();
   },
+  qrun() { ACT.qgo(); },
   qskip() { if (ui.qAnim) { ui.qAnim = null; refreshWeekend(); } },
   qsel(d) { if (ui.qAnim) return; ui.qSel = +d.v; refreshWeekend(); },
   qall() { ui.qAll = !ui.qAll; refreshWeekend(); },
@@ -3756,7 +3810,8 @@ const ACT = {
 
   // --- Entwicklung ---
   build(d) {
-    const part = PARTS[d.a].find(p => p[0] === d.p), sp = partSpec(d.a, part, !!d.x);
+    const part = (PARTS[d.a] || []).find(p => p[0] === d.p); if (!part) return;
+    const sp = partSpec(d.a, part, !!d.x);
     if (d.a === 'engine' && engCapped()) { toast('🔒 Kundenmotor am Limit – mehr geht mit diesem Lieferanten nicht'); return; }
     if (state.projects.length >= factorySlots() || state.money < sp.cost || state.projects.some(p => p.part === part[0])) return;
     state.money -= sp.cost;
