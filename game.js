@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 42;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 43;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -846,6 +846,7 @@ const playerDrivers = () => state.weekend ? state.weekend.lineup.map(drv).filter
 const driverStandings = () => state.drivers.filter(d => (d.role === 'race' && d.teamId) || d.pts > 0).sort((a, b) => (b.pts - a.pts) || (b.wins - a.wins) || (b.pace - a.pace));
 const teamStandings = () => state.teams.slice().sort((a, b) => (b.pts - a.pts) || (ovr(b.car) - ovr(a.car)));
 const roundKey = () => state.season + '-' + state.round;
+// Sterne relativ zur Liga: Aufrufer ziehen lvlOff() ab, damit auch in Liga 1 die Besten 5 Sterne haben
 const stars = (v, lo, step) => { const n = Math.round(clamp((v - lo) / step, 0, 5)); return '★'.repeat(n) + '☆'.repeat(5 - n); };
 const payroll = () => state.drivers.filter(d => d.teamId === state.teamId && (d.role === 'race' || d.role === 'reserve')).reduce((s, d) => s + d.salary, 0)
   + state.staff.filter(x => x.teamId === state.teamId).reduce((s, x) => s + x.salary, 0);
@@ -3501,7 +3502,7 @@ const rateCls = r => r >= 85 ? 'ra' : r >= 74 ? 'rb' : r >= 62 ? 'rc' : 'rd';
 function staffDev(x) {
   addStaffDev(x);
   const [ic, lbl] = staffTrend(x), d = x.rating - x.r0;
-  return `<div class="muted small sdev">${ic} ${lbl} · Potenzial <span class="stars">${stars(x.pot, 52, 9)}</span> · ${x.exp} Rennen Erfahrung${d ? ` · <span class="${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '▲ +' : '▼ '}${d} diese Saison</span>` : ''}</div>`;
+  return `<div class="muted small sdev">${ic} ${lbl} · Potenzial <span class="stars">${stars(x.pot - lvlOff() * 0.6, 52, 9)}</span> · ${x.exp} Rennen Erfahrung${d ? ` · <span class="${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '▲ +' : '▼ '}${d} diese Saison</span>` : ''}</div>`;
 }
 function staffEffect(x) {
   const r = x.rating - lvlOff() * 0.6;   // relativ zur Liga
@@ -3528,7 +3529,7 @@ function drvStats(d, rk, train) {
   return `<div class="dstats">${Object.keys(STATS).map(s => `<div class="ds"><span>${STATS[s]}</span><div class="bar sm2"><i style="width:${clamp((d[s] - 50) * 2, 2, 100)}%"></i></div><b>${Math.round(d[s])}</b>${train ? `<button class="tr" data-act="train" data-id="${d.id}" data-s="${s}" ${d.trained === rk || state.money < trainCost(d[s]) || d[s] >= 99 ? 'disabled' : ''}>+1 · ${fmtMoneyS(trainCost(d[s]))}</button>` : ''}</div>`).join('')}
     ${homeTracks(d).length ? `<div class="small muted">🏠 Heimstrecke${homeTracks(d).length > 1 ? 'n' : ''}: ${homeTracks(d).map(t => esc(t.name)).join(', ')}</div>` : ''}
     ${traitTag(d) ? `<div class="small">${traitTag(d)} <span class="muted">· ${TRAITS[traitOf(d)][3]}</span></div>` : ''}
-    <div class="muted small">Potenzial <span class="stars">${stars(d.pot, 72, 5)}</span> · ${d.starts || 0} Starts · ${d.pts} Pkt.${d.injured > 0 ? ' · <span class="neg">🚑 verletzt (' + d.injured + ')</span>' : ''}${train ? ' · Training ' + (d.trained === rk ? '✅ erledigt' : '1× pro Wochenende') : ''}</div></div>`;
+    <div class="muted small">Potenzial <span class="stars">${stars(d.pot - lvlOff(), 72, 5)}</span> · ${d.starts || 0} Starts · ${d.pts} Pkt.${d.injured > 0 ? ' · <span class="neg">🚑 verletzt (' + d.injured + ')</span>' : ''}${train ? ' · Training ' + (d.trained === rk ? '✅ erledigt' : '1× pro Wochenende') : ''}</div></div>`;
 }
 
 function offersCard() {
@@ -3639,7 +3640,7 @@ const HQ_TABS = {
     const rows = list.map(x => {
       const r = ratingOf(x), t = x.teamId ? team(x.teamId) : null, fee = feeOf(x), dem = demandOf(x);
       const role = isStaff(x) ? staffTitle(x) : x.ext ? (x.ext.tier > curTier() ? '⬆️ höhere Liga' : x.ext.tier < curTier() ? '⬇️ untere Liga' : '↔️ gleiche Stufe') : (x.role === 'race' ? fm(x, 'Stammfahrer', 'Stammfahrerin') : x.role === 'reserve' ? fm(x, 'Ersatzfahrer', 'Ersatzfahrerin') : fm(x, 'Fahrer', 'Fahrerin'));
-      const extra = isStaff(x) ? ' · ' + staffTrend(addStaffDev(x))[0] + ' <span class="stars">' + stars(x.pot, 52, 9) + '</span>' : ' · <span class="stars">' + stars(x.pot, 72, 5) + '</span>' + (traitOf(x) ? ' · ' + TRAITS[traitOf(x)][0] : '');
+      const extra = isStaff(x) ? ' · ' + staffTrend(addStaffDev(x))[0] + ' <span class="stars">' + stars(x.pot - lvlOff() * 0.6, 52, 9) + '</span>' : ' · <span class="stars">' + stars(x.pot - lvlOff(), 72, 5) + '</span>' + (traitOf(x) ? ' · ' + TRAITS[traitOf(x)][0] : '');
       const refused = x.refused === rk;
       return `<button class="mrow${refused ? ' refused' : ''}" data-act="deal" data-id="${x.id}">${face(x, 'sm')}<span class="rt ${rateCls(r)}">${r}</span><span class="mi"><b>${esc(x.name)}</b><small>${role} · ${x.age} J. · ${x.nat}${extra}</small><small>${x.ext ? `<i class="tdot" style="background:${x.ext.color}"></i>${esc(x.ext.team)} · ${esc(x.ext.lg)} (Stufe ${x.ext.tier})` : t ? `<i class="tdot" style="background:${t.color}"></i>${esc(t.name)} · bis S${x.contract}` : '<span class="pos">Vertragsfrei</span>'}${refused ? ' · <span class="neg">lehnt ab</span>' : ''}</small></span><span class="mr"><b>${fmtMoney(dem)}</b><small>pro Jahr</small><small>${fee ? 'Ablöse ' + fmtMoney(fee) : 'ablösefrei'}</small></span></button>`;
     }).join('');
@@ -3968,7 +3969,7 @@ SHEETS.deal = function () {
   const chTxt = ch > 0.75 ? 'sehr hoch' : ch > 0.55 ? 'gut' : ch > 0.35 ? 'mittel' : ch > 0.18 ? 'gering' : 'sehr gering';
   return sheetHead(d.renew ? '✍️ Vertragsverlängerung' : '🤝 Verhandlung') + `
     <div class="pc-top"><span class="rt ${rateCls(r)}">${r}</span><div class="pinfo"><b>${esc(x.name)}</b><small>${sp ? STAFF_ROLES[x.role].name : 'Fahrer'} · ${x.age} J. · ${x.nat}</small><small>${t ? esc(t.name) + ' · Vertrag bis S' + x.contract + ' · ' + fmtMoney(x.salary) + '/Jahr' : 'Vertragsfrei'}</small></div></div>
-    ${sp ? `<p class="muted small">${STAFF_ROLES[x.role].desc}<br><b>${staffEffect(x)}</b></p>` : `<div class="kv"><span>Tempo <b>${Math.round(x.pace)}</b></span><span>Konstanz <b>${Math.round(x.cons)}</b></span><span>Reifen <b>${Math.round(x.tyre)}</b></span><span>Potenzial <span class="stars">${stars(x.pot, 72, 5)}</span></span></div>`}
+    ${sp ? `<p class="muted small">${STAFF_ROLES[x.role].desc}<br><b>${staffEffect(x)}</b></p>` : `<div class="kv"><span>Tempo <b>${Math.round(x.pace)}</b></span><span>Konstanz <b>${Math.round(x.cons)}</b></span><span>Reifen <b>${Math.round(x.tyre)}</b></span><span>Potenzial <span class="stars">${stars(x.pot - lvlOff(), 72, 5)}</span></span></div>`}
     <div class="cap">Gehaltsangebot · Forderung ${fmtMoney(dem)}/Jahr</div>
     <div class="seg">${[0.9, 1, 1.15, 1.3].map(v => `<button data-act="dealratio" data-v="${v}" class="${d.ratio === v ? 'on' : ''}">${Math.round(v * 100)} %</button>`).join('')}</div>
     <div class="muted small" style="margin-top:4px">= <b>${fmtMoney(sal)}</b> pro Jahr · ${fmtMoney(sal / 10)} pro Rennen</div>
