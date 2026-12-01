@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 43;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 44;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -489,7 +489,7 @@ const BASE_SP = 0.6;     // Anteil des Budgets, den der Hauptsponsor fest zahlt
 const TV_SH = 0.15;      // TV-Gelder: für alle Teams einer Liga gleich (Anteil am Ø-Budget)
 const PRIZE_PT = 0.2;    // Preisgeld pro WM-Punkt (Mio., Weltliga, vor Umrechnung)
 // Platzierungsgeld für Fahrer außerhalb der Punkte (P11 am meisten, Letzter am wenigsten) – damit sich auch Plätze im Mittelfeld auszahlen
-const placeMoney = (pos, n) => pos > POINTS.length && pos <= n ? (0.2 + 0.02 * (n + 1 - pos)) * M * eco() * RF : 0;
+const placeMoney = (pos, n) => pos > POINTS.length && pos <= n ? (0.3 + 0.02 * (n + 1 - pos)) * M * eco() * RF : 0;
 const tvMoney = () => round01(state.teams.reduce((a, t) => a + t.sponsor, 0) / state.teams.length * TV_SH);   // Beträge pro Rennen so, dass eine Saison finanziell gleich bleibt
 const REGIONS = {
   eu: { name: 'Europa', nats: ['DE', 'FR', 'IT', 'ES', 'NL', 'GB', 'DK', 'SE', 'PL', 'AT', 'BE', 'CH', 'FI', 'NO'],
@@ -557,10 +557,31 @@ let state = null;
 const ui = {
   screen: 'start', tab: 'home', stand: 'drivers', result: null, installEvt: null,
   tower: true, towerMode: 'lead', follow: -1, sheet: null, pitDraft: null, pitPrevPaused: false,
-  mkt: 'drivers', mktFree: false, deal: null, preview: null, qAnim: null, wkStep: null, qSel: 0, qAll: false, ownColor: '#00acc1',
+  mkt: 'drivers', mktFree: false, deal: null, preview: null, wkStep: null, ownColor: '#00acc1',
 };
 
 function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* ignorieren */ } }
+// Sicherung: Spielstand als Datei oder Code exportieren und auf jedem Gerät wieder laden
+function backupJSON() { return JSON.stringify({ app: 'pitwall', v: VERSION, date: new Date().toISOString(), save: JSON.parse(localStorage.getItem(SAVE_KEY) || 'null') }); }
+const toCode = txt => btoa(unescape(encodeURIComponent(txt)));
+function parseBackup(txt) {
+  txt = String(txt || '').trim();
+  let o = null;
+  try { o = JSON.parse(txt); } catch (e) { try { o = JSON.parse(decodeURIComponent(escape(atob(txt.replace(/\s+/g, ''))))); } catch (e2) { o = null; } }
+  if (o && !o.save && o.teams && o.drivers) o = { save: o };   // nackter Spielstand geht auch
+  return o && o.save && o.save.teams && o.save.drivers ? o.save : null;
+}
+function importBackup(txt) {
+  const sv = parseBackup(txt);
+  if (!sv) { toast('❌ Das ist kein gültiger Pitwall-Spielstand'); return; }
+  const tn = (sv.teams.find(t => t.id === sv.teamId) || {}).name || 'unbekannt';
+  askConfirm('📂 Spielstand laden?', `Gefunden: <b>${esc(tn)}</b> · Saison ${sv.season || 1}, Rennen ${(sv.round || 0) + 1}.<br><br>${load() ? 'Dein aktueller Spielstand wird dabei <b>überschrieben</b>.' : ''}`, '📂 Laden', () => {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(sv));
+    state = load();
+    if (!state) { toast('❌ Laden fehlgeschlagen'); show('start'); return; }
+    ensureMgmt(); save(); toast('✅ Spielstand geladen'); route();
+  });
+}
 function load() { try { const s = localStorage.getItem(SAVE_KEY); return s ? migrate(JSON.parse(s)) : null; } catch (e) { return null; } }
 
 let uidN = 0;
@@ -1488,9 +1509,11 @@ function mkProspect(region, scoutR) {
   // je besser Chefscout und Akademie, desto häufiger echte Juwelen – sonst sind Top-Talente selten
   const acad = state && state.academy ? state.academy.level : 0;
   const k = clamp(3.2 - ((scoutR || 45) - 50) / 30 - acad * 0.15, 1.2, 3.5);
-  const pace = randi(58, 70);
+  // Startwerte passend zur Liga (in Liga 1 also deutlich niedriger) – das Potenzial bleibt auf Weltniveau: Talente können bis ganz nach oben wachsen
+  const off = state && state.league ? Math.round(lvlOff() * 0.75) : 0;
+  const pace = randi(58, 70) + off;
   const pot = Math.round(clamp(60 + Math.pow(Math.random(), k) * 37, pace + 3, 97));
-  const p = { id: uid('p'), name: n.name, nat: n.nat, region, age: randi(15, 17), pace, cons: randi(55, 70), tyre: randi(55, 70), pot, watched: '' };
+  const p = { id: uid('p'), name: n.name, nat: n.nat, region, age: randi(15, 17), pace, cons: randi(55, 70) + off, tyre: randi(55, 70) + off, pot, watched: '' };
   p.est = estRange(pot, scoutR);
   p.fee = round01((0.2 + Math.max(0, (p.est.lo + p.est.hi) / 2 - 75) * 0.04) * M * eco());
   return p;
@@ -1514,7 +1537,8 @@ const academySpeed = lvl => 0.025 + lvl * 0.009;
 function academyTick() {
   const lvl = state.academy.level;
   juniors().forEach(j => {
-    j.pace = Math.min(j.pot, j.pace + (Math.max(0, j.pot - j.pace) * academySpeed(lvl) * (j.unhappy >= 3 ? 0.5 : 1) + rand(0, 0.3)) * RF);
+    // Entwicklung pro Rennen gedeckelt – sonst würde ein Talent mit großem Abstand zum Potenzial in einer Saison durchstarten
+    j.pace = Math.min(j.pot, j.pace + (Math.min(1, Math.max(0, j.pot - j.pace) * academySpeed(lvl)) * (j.unhappy >= 3 ? 0.5 : 1) + rand(0, 0.3)) * RF);
     j.cons = Math.min(95, j.cons + rand(0.1, 0.6) + lvl * 0.15);
     j.tyre = Math.min(95, j.tyre + rand(0.1, 0.5) + lvl * 0.1);
     if (j.est && j.est.w > 3) j.est = estRange(j.pot, 0, j.est.w * 0.85);
@@ -2050,64 +2074,9 @@ function qStatusText(id) {
   if (Q.t + Q_OUTS > Q_SESSION) return '🅿️ In der Box – keine Zeit mehr für eine Runde';
   return '🅿️ In der Box – bereit';
 }
-function qPanelsHTML() {
-  const wk = state.weekend, Q = wk.quali, board = qBoard(), lineupIds = wk.lineup;
-  const secBest = [0, 1, 2].map(k => Math.min(1e9, ...lineupIds.flatMap(id => Q.runs[id].map(r => r.sec[k]))));
-  return playerDrivers().map(d => {
-    const c = Q.cars[d.id], su = wk.setup[d.id], runs = Q.runs[d.id], pos = board.findIndex(x => x.id === d.id);
-    const pb = [0, 1, 2].map(k => Math.min(1e9, ...runs.map(r => r.sec[k])));
-    const cls = (r, k) => r.sec[k] <= secBest[k] + 1e-9 ? 'sp' : r.sec[k] <= pb[k] + 1e-9 ? 'sg' : 'sy';
-    const canSet = !Q.done && (c.st === 'box' || c.st === 'chg'), nRev = qRevealed(d.id);
-    let secs;
-    if (c.st === 'fly') secs = [0, 1, 2].map(k => k < nRev ? `<span class="sec sy">S${k + 1} ${fmtNum(c.run.sec[k], 3)}</span>` : `<span class="sec sx">S${k + 1} …</span>`).join('') + '<b>⏱️</b>';
-    else if (c.last || runs.length) { const r = c.last || runs[runs.length - 1]; secs = [0, 1, 2].map(k => `<span class="sec ${cls(r, k)}">S${k + 1} ${fmtNum(r.sec[k], 3)}</span>`).join('') + `<b>${fmtLap(r.lap)}</b>`; }
-    else secs = '<span class="small muted">Noch keine Runde gefahren.</span>';
-    const last = c.st !== 'fly' && runs.length ? runs[runs.length - 1] : null;
-    const btn = Q.done ? '' : c.st === 'box' && qCanGo(d.id) ? `<button class="btn primary wide" data-act="qout" data-id="${d.id}">🏁 Rausschicken${runs.length ? ' · Lauf ' + (runs.length + 1) : ''}</button>`
-      : `<button class="btn wide" disabled>${c.st === 'chg' ? '🔧 Umbau läuft …' : c.st === 'box' ? '⏰ Zu wenig Zeit' : '🚗 Auf der Strecke'}</button>`;
-    return `<section class="card qdrv" id="qp-${d.id}">
-      <div class="qhead">${face(d, 'sm')}<b>${esc(d.name)}</b><span>${pos >= 0 ? 'P' + (pos + 1) + ' · ' + fmtLap(board[pos].b.lap) : 'noch ohne Zeit'}</span></div>
-      <div class="qstat" id="qs-${d.id}">${qStatusText(d.id)}</div>
-      <div class="qset"><span>🪽 Abtrieb</span><div class="seg">${[-1, 0, 1].map(v => `<button data-act="qset" data-id="${d.id}" data-k="a" data-v="${v}" class="${su.a === v ? 'on' : ''}" ${canSet ? '' : 'disabled'}>${AERO_N[v]}</button>`).join('')}</div></div>
-      <div class="qset"><span>🔩 Fahrwerk</span><div class="seg">${[-1, 0, 1].map(v => `<button data-act="qset" data-id="${d.id}" data-k="s" data-v="${v}" class="${su.s === v ? 'on' : ''}" ${canSet ? '' : 'disabled'}>${SUSP_N[v]}</button>`).join('')}</div></div>
-      <div class="qlast">${secs}</div>
-      ${last && last.traffic >= 0 ? `<div class="qmsg">🚗 In S${last.traffic + 1} im Verkehr aufgehalten.</div>` : ''}
-      ${runs.length > 1 ? `<div class="qhist">${runs.map((r, i) => `<span>L${i + 1}: ${AERO_N[r.a]}/${SUSP_N[r.s]} · ${fmtLap(r.lap)}</span>`).join('')}</div>` : ''}
-      ${btn}
-    </section>`;
-  }).join('');
-}
 function qBoard() {
   const wk = state.weekend, Q = wk.quali;
   return wk.lineup.map(id => ({ id, b: bestRun(id) })).filter(x => x.b && !x.b.noTime).sort((a, b) => a.b.lap - b.b.lap);
-}
-function qBoardHTML() {
-  const wk = state.weekend, Q = wk.quali, board = qBoard(), lead = board.length ? board[0].b.lap : 0;
-  const secBest = [0, 1, 2].map(k => Math.min(1e9, ...wk.lineup.flatMap(id => Q.runs[id].map(r => r.sec[k]))));
-  const mine = new Set(playerDrivers().map(d => d.id)), shown = ui.qAll ? board : board.filter((x, i) => i < 5 || mine.has(x.id));
-  const rows = shown.map(x => {
-    const i = board.indexOf(x), d = drv(x.id), t = team(d.teamId), fly = Q.cars[x.id] && Q.cars[x.id].st === 'fly';
-    return `<div class="qrow${t.id === state.teamId ? ' me' : ''}"><span class="p">${i + 1}</span><span class="tc" style="background:${t.color}"></span><span class="n">${esc(d.name.split(' ')[0][0] + '. ' + lastName(d.name))}${fly ? ' ⏱' : ''}</span>${[0, 1, 2].map(k => `<span class="sec ${x.b.sec[k] <= secBest[k] + 1e-9 ? 'sp' : 'sn'}">${fmtNum(x.b.sec[k], 2)}</span>`).join('')}<span class="g">${i === 0 ? fmtLap(x.b.lap) : '+' + (x.b.lap - lead).toFixed(3)}</span></div>`;
-  }).join('');
-  return `<div class="qboard">${rows || '<p class="small muted">Noch keine Zeiten.</p>'}</div>
-    ${board.length > shown.length || ui.qAll ? `<button class="btn sm wide" data-act="qall">${ui.qAll ? '▴ Weniger anzeigen' : '▾ Alle ' + board.length + ' Zeiten'}</button>` : ''}`;
-}
-// Teil-Aktualisierung, damit Knöpfe beim Tippen nicht neu gebaut werden. true = komplette Seite neu gezeichnet.
-function qUpdateUI(force) {
-  const v = qView, wk = state.weekend; if (!v || !wk) return false;
-  const Q = wk.quali;
-  if (Q.done && !v.wasDone) { save(); refreshWeekend(); return true; }
-  const left = Math.max(0, Q_SESSION - Q.t), ck = $('#qClock');
-  if (ck) ck.innerHTML = `<span>⏱️ Session</span><div class="bar"><i style="width:${clamp(left / Q_SESSION * 100, 0, 100)}%"></i></div><b>${Q.done ? 'Ende' : fmtSec(left)}</b>`;
-  document.querySelectorAll('[data-act="qspeed"]').forEach(b => b.classList.toggle('on', +b.dataset.v === (ui.qSpeed == null ? 1 : ui.qSpeed) && !ui.qPause));
-  const pb = $('#qPauseBtn'); if (pb) { pb.textContent = ui.qPause ? '▶' : '⏸'; pb.classList.toggle('on', !!ui.qPause); }
-  const ids = playerDrivers().map(d => d.id);
-  const sig = ids.map(id => { const c = Q.cars[id]; return c.st + qRevealed(id) + wk.setup[id].a + wk.setup[id].s + Q.runs[id].length + (qCanGo(id) ? 'g' : ''); }).join('|') + qBoard().map(x => x.id).slice(0, 20).join('');
-  if (force || sig !== v.sig) { v.sig = sig; const el = $('#qPanels'); if (el) el.innerHTML = qPanelsHTML(); }
-  else ids.forEach(id => { const el = $('#qs-' + id); if (el) el.textContent = qStatusText(id); });
-  const bsig = wk.lineup.map(id => Q.runs[id].length + Q.cars[id].st[0]).join('') + (ui.qAll ? 'A' : '');
-  if (force || bsig !== v.bsig) { v.bsig = bsig; const el = $('#qBoardBox'); if (el) el.innerHTML = qBoardHTML(); }
-  return false;
 }
 function setupWkView() {
   if (ui.wkStep === 'info') drawMini('wkCv', curTrack());
@@ -2117,20 +2086,6 @@ function wkStepper(Q) {
   const st = [['info', '① Vorschau'], ['quali', '② Qualifying'], ['grid', '③ Start']];
   return `<div class="steps">${st.map(x => `<button data-act="wkstep" data-v="${x[0]}" class="${ui.wkStep === x[0] ? 'on' : ''}${x[0] === 'grid' && !Q.done ? ' dim' : ''}">${x[1]}</button>`).join('')}</div>`;
 }
-function qualiCard() {
-  const Q = qInit(), S = trackSectors(curTrack());
-  const cams = [['auto', '🎥 Auto']].concat(playerDrivers().map(d => [d.id, '🎥 ' + lastName(d.name)])).concat([['all', '🗺️']]);
-  return `<section class="card qtrack"><div class="qcvwrap"><canvas id="qCv" class="qcv"></canvas>
-      </div><div class="qcams">${cams.map(c => `<button data-act="qcam" data-v="${c[0]}" class="${(ui.qCam || 'auto') === c[0] ? 'on' : ''}">${esc(c[1])}</button>`).join('')}</div>
-      <div class="qclock" id="qClock"></div>
-      ${Q.done ? '' : `<div class="spd qspd"><button id="qPauseBtn" data-act="qpause">⏸</button>${SPEED_LABELS.map((l, i) => `<button data-act="qspeed" data-v="${i}">${l}</button>`).join('')}</div>`}
-      <div class="qsecs">${S.map((x, i) => `<span><b>S${i + 1}</b> ${secKind(x)}</span>`).join('')}</div></section>
-    <div id="qPanels"></div>
-    <section class="card"><div class="cap">Zeitenliste${Q.done ? ' · Qualifying beendet' : ''}</div><div id="qBoardBox"></div></section>
-    ${Q.done ? `<button class="btn primary big wide" data-act="wkstep" data-v="grid">Weiter zum Start ›</button>` : `<button class="btn big wide" data-act="qend">⏩ Rest der Session vorspulen</button>`}
-    <p class="muted small center">Alle Autos starten in der Box. Schick deine Fahrer einzeln raus: Aufwärmrunde, schnelle Runde, zurück an die Box. Ein Setup-Umbau dauert ${fmtSec(Q_CHGS)} pro Änderung – die Uhr läuft dabei weiter. Die Strecke wird mit der Zeit schneller. Wer bei Ablauf der ${Q_SESSION / 60} Minuten schon auf der schnellen Runde ist, darf sie beenden. Das Setup gilt danach auch im Rennen.</p>`;
-}
-
 /* =========================================================
    RENNSIMULATION
    ========================================================= */
@@ -3164,6 +3119,19 @@ const sheetHead = (title) => `<div class="sh-h"><b>${title}</b><button class="ic
 const segBtns = (obj, cur, act, i) => `<div class="seg">${Object.keys(obj).map(k => `<button data-act="${act}" data-i="${i}" data-v="${k}" class="${cur === k ? 'on' : ''}">${obj[k]}</button>`).join('')}</div>`;
 
 const SHEETS = {
+  backup() {
+    const has = !!localStorage.getItem(SAVE_KEY);
+    return sheetHead('💾 Spielstand sichern & laden') + `
+      <p class="muted small">Dein Spielstand liegt nur im Speicher dieses Browsers. Sichere ihn ab und zu – dann ist nichts verloren, wenn das Handy aufräumt oder du das Gerät wechselst.</p>
+      ${has ? `<div class="cap">Sichern</div>
+      <button class="btn primary wide" data-act="bkfile">📥 Als Datei speichern</button>
+      <button class="btn wide" data-act="bkcopy" style="margin-top:6px">📋 Code kopieren</button>` : ''}
+      <div class="cap">Laden</div>
+      <label class="btn wide filebtn">📤 Aus Datei laden<input type="file" id="bkFile" accept=".json,.txt,application/json,text/plain" hidden></label>
+      <textarea id="bkCode" class="inp bkcode" placeholder="… oder kopierten Code hier einfügen"></textarea>
+      <button class="btn wide" data-act="bkpaste">📂 Code laden</button>
+      <button class="btn wide" data-act="closesheet" style="margin-top:8px">Schließen</button>`;
+  },
   radio(i) {
     const c = pcs()[i];
     return sheetHead('📻 Funk an ' + esc(c.d.name)) + `
@@ -3245,6 +3213,7 @@ const R_SCREENS = {
       <div class="startbtns">
         ${has ? '<button class="btn primary big" data-act="continue">Weiterspielen</button>' : ''}
         <button class="btn ${has ? '' : 'primary'} big" data-act="newgame">Neues Spiel</button>
+        <button class="btn" data-act="backup">💾 Spielstand sichern / laden</button>
         ${ui.installEvt ? '<button class="btn big" data-act="install">📲 Als App installieren</button>' : ''}
       </div>
       <p class="hint">Installieren: Im Browser-Menü <b>„App installieren“</b> bzw. <b>„Zum Startbildschirm hinzufügen“</b> wählen.</p>
@@ -3331,7 +3300,7 @@ const R_SCREENS = {
       ${trackFitCard(tr)}
       <button class="btn primary big wide" data-act="wkstep" data-v="quali">Weiter zum Qualifying ›</button>`;
     } else if (ui.wkStep === 'quali') {
-      body = qualiCard();
+      body = '';   // das Qualifying hat einen eigenen Vollbild-Screen
     } else {
       body = !Q.done ? `<section class="card"><p>Erst nach dem Qualifying steht die Startaufstellung fest.</p>
         <button class="btn primary wide" data-act="wkstep" data-v="quali">Zum Qualifying</button>
@@ -3474,6 +3443,7 @@ function standingsHTML() {
   if (ui.stand === 'cal' && ui.screen !== 'season') return `<section class="card">${seg}${calendarHTML()}</section>
     <section class="card"><div class="cap">Spiel</div>
       <button class="btn wide" data-act="tostart">Zum Hauptmenü</button>
+      <button class="btn wide" data-act="backup">💾 Spielstand sichern / laden</button>
       <button class="btn wide danger" data-act="reset">Spielstand löschen</button>
     </section>`;
   if (ui.stand === 'teams') {
@@ -3661,7 +3631,7 @@ const HQ_TABS = {
           ? `<div class="status travel">🧳 Unterwegs nach <b>${REGIONS[sc.region].name}</b> – erste Berichte frühestens ab Woche ${sc.arrive}.</div>`
           : `<div class="status">📍 Sucht in <b>${REGIONS[sc.region].name}</b>. Neue Berichte kommen im Laufe der Wochen – je besser der Scout, desto mehr Talente und desto genauer die Einschätzung.</div>`}
         ${sc.reports.length ? sc.reports.map(p => `<div class="prow"><button class="rej" data-act="reject" data-id="${p.id}" title="Ablehnen" aria-label="Talent ablehnen">✖</button>${face(p, 'sm')}
-          <div class="pinfo"><b>${esc(p.name)}</b><small>${p.nat} · ${p.age} J. · Tempo ${p.pace} · Konstanz ${p.cons} · Reifen ${p.tyre}</small><small>Potenzial <b class="pot">${p.est.lo}–${p.est.hi}</b>${p.watched ? ' · 🔍 genauer beobachtet' : ''} · ${REGIONS[p.region] ? REGIONS[p.region].name.split(' ')[0] : ''}${p.found != null ? ', Woche ' + p.found : ''}</small></div>
+          <div class="pinfo"><b>${esc(p.name)}</b><small>${p.nat} · ${p.age} J. · Tempo ${p.pace} · Konstanz ${p.cons} · Reifen ${p.tyre}</small><small>Potenzial <b class="pot">${p.est.lo}–${p.est.hi}</b> <span class="stars">${stars((p.est.lo + p.est.hi) / 2 - lvlOff(), 72, 5)}</span>${p.watched ? ' · 🔍 genauer beobachtet' : ''} · ${REGIONS[p.region] ? REGIONS[p.region].name.split(' ')[0] : ''}${p.found != null ? ', Woche ' + p.found : ''}</small></div>
           <div class="pbtns"><button class="btn sm" data-act="watch" data-id="${p.id}" ${p.watched === rk || state.money < Mx(0.15) ? 'disabled' : ''}>🔍 Beobachten · ${fmtMoneyS(Mx(0.15))}</button><button class="btn sm primary" data-act="sign" data-id="${p.id}" ${full || p.refused || state.money < p.fee ? 'disabled' : ''}>${p.refused ? '🙅 Hat abgesagt' : 'Aufnehmen · ' + fmtMoneyS(p.fee)}</button></div>
         </div>`).join('') : '<p class="muted">Noch keine Berichte – dein Scout ist auf der Suche.</p>'}
       </section>
@@ -3673,7 +3643,7 @@ const HQ_TABS = {
           : state.build && state.build.k === 'academy' ? buildRow()
           : `${ac.level === 0 ? '<div class="status travel">🚧 Dein Team hat noch <b>kein Jugendzentrum</b>. Dein Scout findet zwar Talente, aber aufnehmen kannst du sie erst nach dem Bau.</div>' : ''}<button class="btn wide ${ac.level === 0 ? 'primary' : ''}" data-act="facup" data-k="academy" ${state.build ? 'disabled' : ''}>🏗️ ${ac.level === 0 ? 'Jugendzentrum bauen' : 'Ausbau auf Stufe ' + (ac.level + 1)} · ${fmtMoney(facCost('academy', ac.level))} · ${FAC_WEEKS[ac.level]} Wochen</button>${state.build ? `<p class="muted small">Gerade läuft schon eine Baustelle (${FAC[state.build.k].name}).</p>` : ''}`}
         ${js.length ? js.map(j => `<div class="prow">${face(j, 'sm')}
-          <div class="pinfo"><b>${esc(j.name)}</b><small>${j.nat} · ${j.age} J. · Tempo ${Math.round(j.pace)} · Konstanz ${Math.round(j.cons)} · Reifen ${Math.round(j.tyre)}</small><small>Potenzial <b class="pot">${j.est ? j.est.lo + '–' + j.est.hi : j.pot}</b> · Wert ~${fmtMoney(myValue(j))}${j.listed != null ? ' · 📣 auf Transferliste' : ''}${moodTag(j)}</small></div>
+          <div class="pinfo"><b>${esc(j.name)}</b><small>${j.nat} · ${j.age} J. · Tempo ${Math.round(j.pace)} · Konstanz ${Math.round(j.cons)} · Reifen ${Math.round(j.tyre)}</small><small>Potenzial <b class="pot">${j.est ? j.est.lo + '–' + j.est.hi : j.pot}</b> <span class="stars">${stars((j.est ? (j.est.lo + j.est.hi) / 2 : j.pot) - lvlOff(), 72, 5)}</span> · Wert ~${fmtMoney(myValue(j))}${j.listed != null ? ' · 📣 auf Transferliste' : ''}${moodTag(j)}</small></div>
           <div class="pbtns">${freeSeat() != null ? `<button class="btn sm primary" data-act="jseat" data-id="${j.id}" ${j.age < 17 ? 'disabled' : ''}>🏁 Ins freie Cockpit${j.age < 17 ? ' (ab 17)' : ''}</button>` : ''}<button class="btn sm" data-act="jpromote" data-id="${j.id}" ${j.age < 17 ? 'disabled' : ''}>⬆️ Zum Ersatzfahrer${j.age < 17 ? ' (ab 17)' : ''}</button><button class="btn sm" data-act="sellist" data-id="${j.id}">${j.listed != null ? '📣 Zurückziehen' : '💰 Verkaufen'}</button><button class="btn sm danger" data-act="jfire" data-id="${j.id}">Entlassen</button></div>
         </div>`).join('') : '<p class="muted small">Noch keine Talente in der Akademie. Nimm vielversprechende Fahrer aus den Scouting-Berichten auf.</p>'}
         ${myLoans().length ? `<div class="subcap">🔁 Verliehen</div>${myLoans().map(d => { const t = team(d.loan.team); return `<div class="prow"><div class="pinfo"><b>${esc(d.name)}</b><small>bei <i class="tdot" style="background:${t.color}"></i>${esc(t.name)} · ${d.role === 'race' ? 'Stammfahrer' : 'Testfahrer'} · bis Ende S${d.loan.until}</small><small>Tempo ${Math.round(d.pace)} <span class="pos">(+${fmtNum(d.pace - d.loan.pace0, 1)} seit Leihbeginn)</span> · ${(d.starts || 0) - d.loan.starts0} Rennen · ${d.pts} Pkt.</small></div></div>`; }).join('')}` : ''}
@@ -4052,7 +4022,7 @@ function startWeekend() {
     const startTyres = {};
     ids.filter(x => drv(x).teamId === state.teamId).forEach(x => { startTyres[x] = id === 'D' ? 'M' : id; });
     state.weekend = { plan, initWet, lineup: ids, grid, form, setup, setOff, quali: { runs: {}, done: false }, startTyres, forecast: forecastText(plan, tr), notes };
-    ui.wkStep = 'info'; ui.qSel = 0; ui.qAll = false; ui.qAnim = null;
+    ui.wkStep = 'info';
     save();
   }
   show('weekend');
@@ -4126,6 +4096,24 @@ const ACT = {
     });
   },
   finish() { finishRace(); },
+  backup() { openSheet('backup'); },
+  async bkfile() {
+    const txt = backupJSON(), st = load(), name = 'pitwall-' + (st ? 'S' + st.season + '-R' + (st.round + 1) : 'spielstand') + '.json';
+    const blob = new Blob([txt], { type: 'application/json' });
+    try {
+      const file = new File([blob], name, { type: 'application/json' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: 'Pitwall-Spielstand' }); toast('💾 Spielstand geteilt'); return; }
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    toast('💾 Spielstand gespeichert: ' + name);
+  },
+  async bkcopy() {
+    const code = toCode(backupJSON());
+    try { await navigator.clipboard.writeText(code); toast('📋 Code kopiert (' + Math.round(code.length / 1024) + ' KB) – irgendwo einfügen und aufheben'); }
+    catch (e) { const ta = $('#bkCode'); if (ta) { ta.value = code; ta.select(); } toast('Code steht im Feld – bitte selbst kopieren'); }
+  },
+  bkpaste() { const ta = $('#bkCode'); importBackup(ta ? ta.value : ''); },
 
   continue() { state = load(); ensureMgmt(); route(); },
   newgame(d) {
@@ -4147,7 +4135,7 @@ const ACT = {
   menu() { show('start'); },
   pickteam(d) { newGame(d.id, ui.preview ? ui.preview.id : 'world'); ui.tab = 'home'; show('hq'); },
   tab(d) { ui.tab = d.tab; show('hq'); },
-  tohq() { ui.qAnim = null; ui.tab = 'home'; show('hq'); },
+  tohq() { ui.tab = 'home'; show('hq'); },
   stand(d) { ui.stand = d.v; if (ui.screen === 'season') show('season'); else refreshHQ(); },
   train(d) {
     const x = drv(d.id), cost = trainCost(x[d.s]);
@@ -4166,7 +4154,7 @@ const ACT = {
   weekend() { if (!state.weekend) ui.wkStep = null; startWeekend(); },
   styre(d) { state.weekend.startTyres[d.id] = d.t; save(); refreshWeekend(); },
   swing(d) { state.weekend.wings[d.id] = +d.v; save(); refreshWeekend(); },
-  startrace() { if (state.weekend && state.weekend.quali && !state.weekend.quali.done) finishQuali(); ui.qAnim = null; save(); initRace(); ui.follow = -1; show('race'); },
+  startrace() { if (state.weekend && state.weekend.quali && !state.weekend.quali.done) finishQuali(); save(); initRace(); ui.follow = -1; show('race'); },
   qset(d) {
     const wk = state.weekend; if (!wk || wk.quali.done) return;
     const c = qCar(d.id); if (c.st !== 'box' && c.st !== 'chg') return;
@@ -4181,11 +4169,9 @@ const ACT = {
   qtower() { ui.qTower = ui.qTower === false; const t = $('#qTower'); if (t) t.classList.toggle('hidden', ui.qTower === false); setupQualiView(); },
   qcamcycle() { const n = playerDrivers().length, f = ui.qFollow == null ? -1 : ui.qFollow; ui.qFollow = f + 1 >= n ? -1 : f + 1; if (qView) updateQualiScreen(); },
   qfollow(d) { ui.qFollow = ui.qFollow === +d.i ? -1 : +d.i; if (qView) updateQualiScreen(); },
-  qcam(d) { ui.qCam = d.v; document.querySelectorAll('[data-act="qcam"]').forEach(b => b.classList.toggle('on', b.dataset.v === d.v)); },
-  qall() { ui.qAll = !ui.qAll; if (qView) qUpdateUI(true); else refreshWeekend(); },
-  wkstep(d) { if (ui.qAnim) return; ui.wkStep = d.v; show('weekend'); },
+  wkstep(d) { ui.wkStep = d.v; show('weekend'); },
   qend() {
-    const wk = state.weekend; if (!wk || wk.quali.done || ui.qAnim) return;
+    const wk = state.weekend; if (!wk || wk.quali.done) return;
     finishQuali(); save(); ui.wkStep = 'grid'; show('weekend');
     const p = wk.grid.findIndex(g => drv(g.id).teamId === state.teamId) + 1;
     toast('🏁 Qualifying beendet – bester Startplatz deines Teams: P' + p);
@@ -4486,8 +4472,8 @@ function newSeason() {
     if (d.role === 'retired') return;
     d.age++;
     if (d.age <= 25) { d.pace = Math.min(d.pot, d.pace + rand(0.8, 2.5)); d.cons = Math.min(97, d.cons + rand(0, 1.5)); }
-    else if (d.age >= 32) d.pace = Math.max(60, d.pace - rand(0, 1.5));
-    else d.pace = clamp(d.pace + rand(-0.7, 0.7), 60, 99);
+    else if (d.age >= 32) d.pace = Math.max(30, d.pace - rand(0, 1.5));
+    else d.pace = clamp(d.pace + rand(-0.7, 0.7), 30, 99);
     d.pts = 0; d.wins = 0; d.podiums = 0; d.injured = 0;
     if (d.role === 'free' && d.age >= 36 && Math.random() < 0.5) d.role = 'retired';
   });
@@ -4567,6 +4553,11 @@ document.addEventListener('click', e => {
   if (!el || el.disabled) return;
   const fn = ACT[el.dataset.act];
   if (fn) fn(el.dataset, el);
+});
+document.addEventListener('change', e => {
+  if (e.target && e.target.id === 'bkFile' && e.target.files && e.target.files[0]) {
+    const r = new FileReader(); r.onload = () => importBackup(r.result); r.readAsText(e.target.files[0]);
+  }
 });
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault(); ui.installEvt = e;

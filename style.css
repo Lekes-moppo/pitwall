@@ -476,10 +476,6 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .qdrv .qhead b { flex: 1; }
 .qstat { font-size: 12.5px; font-weight: 700; color: #ffd54f; margin: 6px 0 2px; min-height: 17px; font-variant-numeric: tabular-nums; }
 .card.qdrv { padding: 12px; border-top: 1px solid var(--line); margin-bottom: 12px; }
-.qcvwrap { position: relative; }
-.qcams { display: flex; gap: 4px; margin: 6px 0 2px; }
-.qcams button { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #151820; border: 1px solid #3a4150; color: #dfe3ea; border-radius: 8px; padding: 4px 7px; font-size: 11px; font-weight: 700; }
-.qcams button.on { background: #e10600; border-color: #e10600; color: #fff; }
 
 /* v42: Qualifying im Vollbild wie das Rennen */
 .scr-quali { height: 100vh; height: var(--apph, 100vh); }
@@ -494,3 +490,7 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .fo.on { opacity: 1; border-color: #1565c0; background: rgba(21,101,192,.35); }
 .qwx { flex: 1; min-width: 0; }
 .qwx small { display: block; color: #90caf9; font-size: 10.5px; line-height: 1.15; }
+
+/* v44: Sicherung */
+.filebtn { display: block; text-align: center; cursor: pointer; }
+.bkcode { width: 100%; min-height: 64px; margin: 8px 0 6px; font-size: 11px; font-family: ui-monospace, monospace; resize: vertical; box-sizing: border-box; }
