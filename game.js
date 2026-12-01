@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 44;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 55;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -230,6 +230,16 @@ const POOL_IDX = {};
     TRACKS.push(Object.assign({}, src, { id: 'p' + e.key, name: e.name, country: e.country, rain: POOL_RAIN[e.r], pts: src.pts.map(([x, y, rr]) => [t & 1 ? 100 - x : x, t & 2 ? 70 - y : y, rr]) }));
   });
   Object.keys(LEAGUES).forEach(id => { const lg = LEAGUES[id]; lg.tracks = (lg.base || []).concat((lg.pool || []).map(k => POOL_IDX[k])); });
+  // Je tiefer die Liga, desto verrückter: sehr kurze oder lange Rennen und stark unterschiedlicher Reifenverschleiß (1 bis 3+ Stopps)
+  const minTier = {};
+  Object.keys(LEAGUES).forEach(id => LEAGUES[id].tracks.forEach(i => { minTier[i] = Math.min(minTier[i] || 9, LEAGUES[id].tier); }));
+  const AMP = { 1: 1, 2: 0.75, 3: 0.5, 4: 0.2 }, worldT = new Set(LEAGUES.world ? LEAGUES.world.tracks.map(String) : []);
+  Object.keys(minTier).forEach(i => {
+    const tr = TRACKS[i], amp = AMP[minTier[i]] || 0;
+    if (!amp || !String(tr.id).startsWith('p') || worldT.has(String(i))) return;   // Weltliga-Strecken bleiben unverändert
+    const r = seedRng(tr.id + '|chaos'), fl = 1 + amp * (r() * 1.4 - 0.45), fa = 1 + amp * (r() * 1.8 - 0.45);
+    tr.laps = Math.max(10, Math.round(tr.laps * fl)); tr.abr = Math.round(tr.abr * fa * 100) / 100;
+  });
 })();
 const leaguesOfTier = t => LEAGUE_ORDER.map(id => LEAGUES[id]).filter(l => l.tier === t);
 const calendarFor = id => LEAGUES[id].tracks.map(i => ({ track: i, result: null, winner: null }));
@@ -587,7 +597,7 @@ function load() { try { const s = localStorage.getItem(SAVE_KEY); return s ? mig
 let uidN = 0;
 const uid = p => p + Date.now().toString(36).slice(-4) + (uidN++).toString(36) + Math.floor(Math.random() * 1e5).toString(36);
 // Frauen und Männer fahren in denselben Ligen – gleiche Stärke, gleiche Chancen
-const FEM_SHARE = 0.35;
+const FEM_SHARE = 0.5;
 const pickFirst = R => (R.firstF && Math.random() < FEM_SHARE ? pick(R.firstF) : pick(R.first));
 function genName(reg) { const R = REGIONS[reg || pick(Object.keys(REGIONS))]; return { name: pickFirst(R) + ' ' + pick(R.last), nat: pick(R.nats) }; }
 let FEM_SET = null;
@@ -940,9 +950,12 @@ function prefDelta(x, years) {
   const c = contractPref(x), dd = Math.abs(years - c.pref);
   return dd === 0 ? c.w : dd === 1 ? -c.w * 0.8 : -c.w * 2.2;
 }
+// Personen in einem anderen Team: gute Stimmung → wollen bleiben (ab „Euphorisch“ gar nicht), schlechte → leichter zu holen
+const wantsToStay = x => !!(x && x.teamId && x.teamId !== state.teamId && !x.ext && moodOf(x) >= 80);
 function chanceOf(x, ratio, years, renew) {
   let p = 0.55 + (ratio - 1) * 2.2;
   if (renew) p += 0.2;
+  else if (x.teamId && x.teamId !== state.teamId) { const m = moodOf(x); p += m >= 60 ? -(m - 60) * 0.012 : (60 - m) * 0.008; }
   else if (x.teamId) p -= Math.max(0, attractiveness(x.teamId) - attractiveness(state.teamId)) * 0.02;
   p += prefDelta(x, years);
   return clamp(p, 0.03, 0.97);
@@ -1757,6 +1770,20 @@ function qInit() {
 const qCar = id => qInit().cars[id];
 const qChangeN = id => { const c = qCar(id), su = state.weekend.setup[id]; return (c.fit.a !== su.a ? 1 : 0) + (c.fit.s !== su.s ? 1 : 0); };
 const qCanGo = id => { const Q = qInit(), c = Q.cars[id]; return !Q.done && c.st === 'box' && Q.t + Q_OUTS <= Q_SESSION; };
+// Dauer der Fahrt zur Boxeneinfahrt (normal eine ganze langsame Runde, nach einem Abbruch nur der Rest)
+const qInDur = c => (c.inDur != null ? c.inDur : Q_INS - Q_LANE);
+// Runde abbrechen: von der aktuellen Position direkt zur Boxeneinfahrt und in die Garage – die Runde zählt nicht
+function qAbort(id) {
+  const Q = qInit(), c = Q.cars[id]; if (Q.done || (c.st !== 'out' && c.st !== 'fly')) return false;
+  const geo = trackGeo(curTrack()), e = Q.t - c.t0, pe = timeFrac(geo, 1 - PIT_IN / TRACK_L);
+  if (c.st === 'out' && e < Q_LANE) { c.st = 'in'; c.inFrom = pe; c.inDur = 0; c.t0 = Q.t - Q_LANE * (1 - e / Q_LANE); c.aborted = true; c.run = null; return true; }   // noch in der Gasse: direkt zurück
+  let tf;
+  if (c.st === 'out') { const po = timeFrac(geo, PIT_OUT / TRACK_L); tf = po + (1 - po) * clamp((e - Q_LANE) / (Q_OUTS - Q_LANE), 0, 0.999); }
+  else tf = timeFrac(geo, qCarFrac(geo, c, Q.t));
+  tf = mod(tf, 1); if (tf > pe) tf -= 1;   // schon an der Boxeneinfahrt vorbei: noch eine Runde bis dorthin
+  c.st = 'in'; c.inFrom = tf; c.inDur = Math.max(4, (pe - tf) / pe * (Q_INS - Q_LANE)); c.t0 = Q.t; c.run = null; c.aborted = true;
+  return true;
+}
 function qGo(id) {
   const Q = qInit(), c = Q.cars[id];
   if (!qCanGo(id)) return false;
@@ -1787,7 +1814,7 @@ function qTick(dt) {
         if (ts <= Q_SESSION) { c.run = qualiLap(id, Q.runs[id].length, ts / 60); c.st = 'fly'; c.t0 = ts; }
         else { c.st = 'in'; c.t0 = ts; }
       } else if (c.st === 'fly' && Q.t >= c.t0 + c.run.lap) { Q.runs[id].push(c.run); c.last = c.run; c.t0 += c.run.lap; c.run = null; c.st = 'in'; }
-      else if (c.st === 'in' && Q.t >= c.t0 + Q_INS) { c.st = 'box'; c.t0 += Q_INS; }
+      else if (c.st === 'in' && Q.t >= c.t0 + qInDur(c) + Q_LANE) { c.st = 'box'; c.t0 += qInDur(c) + Q_LANE; c.inFrom = null; c.inDur = null; c.aborted = false; }
     }
     if (Q.t >= Q_SESSION && wk.lineup.every(id => Q.cars[id].st === 'box' || Q.cars[id].st === 'chg')) { qFinalize(); return; }
   }
@@ -1852,8 +1879,8 @@ function qCarPos(id, c, t) {
   }
   if (c.st === 'fly') return fit.map(geoPoint(geo, qCarFrac(geo, c, t)));
   if (c.st === 'in') {
-    const pe = timeFrac(geo, 1 - PIT_IN / TRACK_L), tt = Q_INS - Q_LANE;
-    if (e < tt) return trackPt(clamp(e / tt, 0, 1) * pe);
+    const pe = timeFrac(geo, 1 - PIT_IN / TRACK_L), tt = qInDur(c), from = c.inFrom != null ? c.inFrom : 0;
+    if (e < tt) return trackPt(from + (pe - from) * clamp(e / tt, 0, 1));
     const u = clamp((e - tt) / Q_LANE, 0, 1), lane = qLanePt(-PIT_IN + (bm + PIT_IN) * u);
     return u > 0.88 ? lerp2(lane, box, (u - 0.88) / 0.12) : lane;
   }
@@ -1904,6 +1931,7 @@ function qCtrlHTML() {
       <div class="dp-h"><span class="dpos" id="qpos${i}">P–</span><span class="dname">${esc(lastName(d.name))}</span><button class="fo" data-act="qfollow" data-i="${i}" id="qfo${i}" title="Kamera folgt">🎥</button></div>
       <div class="dp-g" id="qbest${i}"></div>
       <div class="dp-sec" id="qsec${i}"></div>
+      <div class="qruns" id="qruns${i}"></div>
       <div class="qsul">🪽 Abtrieb</div>${seg(d, 'a', AERO_N)}
       <div class="qsul">🔩 Fahrwerk</div>${seg(d, 's', SUSP_N)}
       <div class="dp-b"><button data-act="qout" data-id="${d.id}" id="qgo${i}" class="qgo">🏁 Raus</button></div>
@@ -1919,6 +1947,7 @@ function setupQualiView() {
   const tw = ui.qTower === false ? 0 : Math.min(142, Math.round(W * 0.37));
   const tr = curTrack(), geo = trackGeo(tr), fit = fitRect(geo, tw, 0, W - tw, H - 38, 12);
   qInit();
+  if (!cv.dataset.cam) { cv.dataset.cam = '1'; attachCamGestures(cv); }
   qView = { cv, ctx: cv.getContext('2d'), dpr, W, H, tw, geo, fit, gfx: buildTrackGfx(geo, fit, false), tr, last: performance.now(), uiT: 1, saveT: 0, cam: null, log: [] };
   const tk = $('#qTicker'); if (tk) tk.style.left = tw + 'px';
   updateQualiScreen();
@@ -1982,10 +2011,15 @@ function updateQualiScreen() {
     if (c.st === 'fly') { const n = qRevealed(d.id); sec = [0, 1, 2].map(k => k < n ? `<span class="sec sy">${fmtNum(c.run.sec[k], 1)}</span>` : `<span class="sec sx">S${k + 1}</span>`).join(''); }
     else { const r = c.last || runs[runs.length - 1]; sec = [0, 1, 2].map(k => r ? `<span class="sec ${r.sec[k] <= secBest[k] + 1e-9 ? 'sp' : r.sec[k] <= pbk[k] + 1e-9 ? 'sg' : 'sy'}">${fmtNum(r.sec[k], 1)}</span>` : `<span class="sec sx">S${k + 1}</span>`).join(''); }
     set('#qsec' + i, sec);
+    set('#qruns' + i, runs.length ? runs.map((r, k) => [r, k]).reverse().map(([r, k]) => `<div class="${r === b ? 'best' : ''}">L${k + 1} ${AERO_N[r.a]}/${SUSP_N[r.s]} <b>${fmtLap(r.lap)}</b>${r === b ? ' ★' : ''}</div>`).join('') : '<div class="muted">Noch kein Lauf</div>');
     const canSet = !Q.done && (c.st === 'box' || c.st === 'chg');
     document.querySelectorAll(`#qcard${i} [data-act="qset"]`).forEach(btn => { btn.classList.toggle('on', su[btn.dataset.k] === +btn.dataset.v); btn.disabled = !canSet; });
     const go = $('#qgo' + i);
-    if (go) { const can = qCanGo(d.id), txt = Q.done ? '🏁 Fertig' : c.st === 'chg' ? '🔧 Umbau …' : c.st === 'box' ? (can ? '🏁 Raus' : '⏰ Keine Zeit') : '🚗 Unterwegs'; if (go.textContent !== txt) go.textContent = txt; go.disabled = !can; go.classList.toggle('armed', can); }
+    if (go) {
+      const can = qCanGo(d.id), stop = !Q.done && (c.st === 'out' || c.st === 'fly');
+      const txt = Q.done ? '🏁 Fertig' : c.st === 'chg' ? '🔧 Umbau …' : c.st === 'box' ? (can ? '🏁 Raus' : '⏰ Keine Zeit') : stop ? '↩️ Abbrechen' : '↩️ Kommt rein';
+      if (go.textContent !== txt) go.textContent = txt; go.disabled = !can && !stop; go.classList.toggle('armed', can); go.classList.toggle('abort', stop);
+    }
     const st = $('#qst' + i); if (st) { const t = qStatusText(d.id); if (st.textContent !== t) st.textContent = t; }
     const fo = $('#qfo' + i); if (fo) fo.classList.toggle('on', ui.qFollow === i);
   });
@@ -2022,7 +2056,10 @@ function drawQuali() {
   v.cam.x += (tg.x - v.cam.x) * k; v.cam.y += (tg.y - v.cam.y) * k; v.cam.z += (tg.z - v.cam.z) * 0.08;
   if (Math.hypot(tg.x - v.cam.x, tg.y - v.cam.y) < 3) v.camId = tg.id;
   if (!tg.id) v.camId = null;
-  ctx.translate(tg.cx, tg.cy); ctx.scale(v.cam.z, v.cam.z); ctx.translate(-v.cam.x, -v.cam.y);
+  const G = camFree(), ze = v.cam.z * G.zm;
+  Object.assign(CAMV, { z: ze, hw: (W - v.tw) / 2, hh: (H - 38) / 2, follow: !!tg.id || tg.z > 1, rot0: 0 });
+  if (tg.id) { const c = Q.cars[tg.id], p2 = qCarPos(tg.id, c, Q.t + 0.6); if (p2) camChase(Math.atan2(p2[1] - tg.y, p2[0] - tg.x)); }
+  camApply(ctx, tg.cx, tg.cy, ze, v.cam.x + G.dx, v.cam.y + G.dy);
   drawTrackBase(ctx, geo, fit, gfx, wk.initWet, false);
   // Boxen der Teams
   state.teams.forEach(t => {
@@ -2046,7 +2083,7 @@ function drawQuali() {
   const dot = (p, col, me, label, fly) => {
     ctx.beginPath(); ctx.arc(p[0], p[1], me ? 4.6 : 3.1, 0, Math.PI * 2); ctx.fillStyle = col; ctx.globalAlpha = me || fly ? 1 : 0.7; ctx.fill(); ctx.globalAlpha = 1;
     ctx.lineWidth = me ? 1.8 : 1; ctx.strokeStyle = me ? '#fff' : 'rgba(0,0,0,.9)'; ctx.stroke();
-    if (label) { const fz = 11 / Math.max(1, v.cam.z * 0.75); ctx.font = '700 ' + fz.toFixed(1) + 'px system-ui, sans-serif'; ctx.lineWidth = 3 / v.cam.z; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(label, p[0] + 6, p[1] - 5); ctx.fillStyle = '#fff'; ctx.fillText(label, p[0] + 6, p[1] - 5); }
+    if (label) { const sp = ctx.getTransform().transformPoint(new DOMPoint(p[0], p[1])); if (sp.x / dpr > v.tw && sp.x / dpr < W - 40) uprightText(ctx, dpr, label, p[0], p[1], 7, -6, 11, '#fff'); }
   };
   // Autos in der Box (geparkt bzw. im Umbau)
   wk.lineup.forEach(id => {
@@ -2055,7 +2092,7 @@ function drawQuali() {
     ctx.beginPath(); ctx.arc(p[0], p[1], me ? 2.6 : 1.9, 0, Math.PI * 2); ctx.fillStyle = team(d.teamId).color; ctx.globalAlpha = me ? 1 : 0.65; ctx.fill(); ctx.globalAlpha = 1;
     ctx.lineWidth = 0.7; ctx.strokeStyle = me ? '#fff' : 'rgba(0,0,0,.8)'; ctx.stroke();
     if (me && c.st === 'chg') { ctx.font = '700 4px system-ui, sans-serif'; ctx.fillStyle = '#ffd54f'; ctx.fillText('🔧', p[0] + 3, p[1] - 2); }
-    if (me && v.cam.z > 1.6) { ctx.font = '700 3.6px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.fillText(d.short, p[0], slot === 0 ? p[1] - 4 : p[1] + 6.5); ctx.textAlign = 'left'; }
+    if (me && v.cam.z > 1.6) uprightText(ctx, dpr, d.short, p[0], p[1], 0, slot === 0 ? -8 : 14, 10, '#fff', 'center');
   });
   others.forEach(([id, f, c]) => dot(f, team(drv(id).teamId).color, false, null, c.st === 'fly'));
   mine.forEach(([id, f, c]) => dot(f, playerTeam().color, true, drv(id).short + (c.st === 'fly' ? ' ⏱' : ''), true));
@@ -2069,10 +2106,19 @@ function qStatusText(id) {
   if (c.st === 'chg') return '🔧 Umbau läuft · noch ' + fmtSec(c.until - Q.t);
   if (c.st === 'out') return '🔄 Aufwärmrunde · noch ' + fmtSec(Q_OUTS - e);
   if (c.st === 'fly') return '⏱️ Schnelle Runde · ' + fmtLap(e).replace(/^0:/, '');
-  if (c.st === 'in') return '↩️ Zurück zur Box · noch ' + fmtSec(Q_INS - e);
+  if (c.st === 'in') return (c.aborted ? '↩️ Abgebrochen – zurück zur Box · noch ' : '↩️ Zurück zur Box · noch ') + fmtSec(qInDur(c) + Q_LANE - e);
   if (Q.done) return '🏁 Fertig';
   if (Q.t + Q_OUTS > Q_SESSION) return '🅿️ In der Box – keine Zeit mehr für eine Runde';
   return '🅿️ In der Box – bereit';
+}
+// Setup fürs Rennen: vorausgewählt ist das Setup der besten Quali-Runde – vor dem Start änderbar
+function raceSetupOf(id) {
+  const wk = state.weekend; wk.raceSetup = wk.raceSetup || {};
+  if (!wk.raceSetup[id]) {
+    const b = wk.quali && wk.quali.runs && wk.quali.runs[id] ? bestRun(id) : null;
+    wk.raceSetup[id] = b && !b.noTime ? { a: b.a, s: b.s } : Object.assign({ a: 0, s: 0 }, wk.setup[id] || {});
+  }
+  return wk.raceSetup[id];
 }
 function qBoard() {
   const wk = state.weekend, Q = wk.quali;
@@ -2117,7 +2163,7 @@ function initRace() {
     race.cars.push({
       d, team: t, isP, dist: -i * 12, lap: 0, lat: i % 2 ? 0.55 : -0.55, visOff: 0, passT: 0, passSide: 0, tyre, wear: 0, used: new Set([tyre]), stintStart: 0, stints: [],
       mode: 'normal', engine: 'std', style: !isP && d.cons < 80 && Math.random() < 0.4 ? 'agg' : 'normal',
-      wing: wk.setup && wk.setup[d.id] ? wk.setup[d.id].a : 0, susp: wk.setup && wk.setup[d.id] ? wk.setup[d.id].s : 0, dmg: 0, fuel: tr.laps + 0.3,
+      wing: raceSetupOf(d.id).a, susp: raceSetupOf(d.id).s, dmg: 0, fuel: tr.laps + 0.3,
       plan: null, pit: null, tow: false, lift: false, gapT: 99, slip: 0, dirty: 0,
       stall: rand(0, 0.4) + (Math.random() < 0.08 ? rand(0.4, 1.4) : 0),
       cd: 0, v: 0, pace: 0, lapStart: 0, last: null, best: null, dnf: null, finished: false, finishTime: 0,
@@ -2138,7 +2184,7 @@ const lapNoise = c => randn() * (0.1 + (100 - (c.d.cons - lvlOff())) * 0.012);
 function lapTime(c) {
   const R = race;
   return lapTimeRaw(R.tr, c.team, c.d, { tyre: c.tyre, wear: c.wear, mode: c.mode, engine: c.engine, fuel: c.fuel, wet: R.wet, wing: c.wing, susp: c.susp, off: R.setOff, dmg: c.dmg })
-    + c.noise + c.form + moodPenDrv(c.d) + (c.trait === 'rain' ? -0.7 * R.wet : 0) + (c.home ? -HOME_BONUS : 0) + (c.tow ? -0.25 : 0) + (c.lift ? 0.9 : 0) + (70 - c.engR + lvlOff() * 0.6) * 0.008;
+    + c.noise + c.form + moodPenDrv(c.d) + (c.trait === 'rain' ? -0.7 * R.wet : 0) + (c.trait === 'hot' ? -0.1 : 0) + (c.trait === 'stamina' && c.lap >= R.total / 2 ? -0.12 : 0) + (c.home ? -HOME_BONUS : 0) + (c.tow ? (c.trait === 'team' ? -0.4 : -0.25) : 0) + (c.lift ? 0.9 : 0) + (70 - c.engR + lvlOff() * 0.6) * 0.008;
 }
 function wearRate(c) {
   const R = race;
@@ -2151,7 +2197,7 @@ function wearRate(c) {
   if (R.sc.active) r *= 0.3; else if (R.vsc.active) r *= 0.45;
   if (c.block && c.chased) r *= 1.15;
   if (c.trait === 'tyre') r *= 0.9;
-  if (R.heat) r *= 1.2;
+  if (R.heat) r *= c.trait === 'wet0' ? 1.06 : 1.2;
   if (c.dirty) r *= 1 + 0.2 * c.dirty;   // Rutschen in verwirbelter Luft
   return r;
 }
@@ -2160,6 +2206,7 @@ function fuelRate(c) {
   if (c.mode === 'push') r *= 1.04; else if (c.mode === 'save') r *= 0.97;
   if (race.sc.active) r *= 0.55; else if (race.vsc.active) r *= 0.65;
   if (c.lift) r *= 0.85;
+  if (c.trait === 'fuel') r *= 0.94;
   return r;
 }
 const fuelMargin = c => c.fuel - Math.max(0, race.total - c.dist / race.L);
@@ -2249,8 +2296,10 @@ function step(dt) {
     if (ahead && gap < c.v * 1.2) ahead.chased = true;   // jemand sitzt ihm im Nacken
     c.gapT = ahead && c.dist - ahead.dist < L * 0.5 && ahead.dist - c.dist < L * 0.5 ? gap / Math.max(c.v, 10) : 99;
     c._ahead = ahead; c._gap = gap;
-    if (!ahead || gap > Math.max(8, c.v * 0.5) || c.v <= ahead.v) continue;   // Mindestabstand ≈ 0,5 s
-    if (neutral()) { c.v = ahead.v; continue; }
+    // Mindestabstand: im Rennen ≈ 0,55 s (mind. 10 m), hinter Safety-Car/VSC rund 50 m wie im echten Rennen
+    const minGap = neutral() ? 50 : Math.max(10, c.v * 0.55);
+    if (!ahead || gap > minGap || c.v <= ahead.v) continue;
+    if (neutral()) { c.v = ahead.v * (gap < minGap * 0.7 ? 0.85 : 1); continue; }
     if (c.isP && ahead.isP) {
       const o = R.order;
       if (o.type === 'swap' && ahead.d.id === o.yielder) {
@@ -2266,7 +2315,7 @@ function step(dt) {
     const effPace = c.pace * (1 + 0.002 * (c.slip || 0));
     if (c.cd > 0 || effPace <= ahead.pace || (!zone && !lapping)) { c.v = ahead.v * 0.999; continue; }
     let p = lapping ? 0.92 : clamp(0.02 + ((effPace - ahead.pace) / ahead.pace) * 7 * R.tr.ovt + 0.015 * (c.slip || 0), 0.015, 0.35);
-    if (!lapping) p *= STYLE_ATT[c.style] * STYLE_DEF[ahead.style] * (c.trait === 'attack' ? 1.3 : 1) * (ahead.trait === 'defend' ? 0.75 : 1);
+    if (!lapping) p *= STYLE_ATT[c.style] * STYLE_DEF[ahead.style] * (c.trait === 'attack' ? 1.35 : c.trait === 'late' ? 1.2 : 1) * (ahead.trait === 'defend' ? 0.7 : 1);
     const blocking = ahead.block && !lapping;
     if (blocking) p *= 0.3;
     if (Math.random() < p) {
@@ -2511,6 +2560,7 @@ function lapEvents(c) {
     const off = lvlOff();   // Fehlerrisiko relativ zum Niveau der Liga
     let pErr = (0.003 + (100 - (c.d.cons - off)) * 0.0004) * (1.25 - (c.engR - off * 0.6) / 200);
     if (c.mode === 'push') pErr *= 1.15 + 0.6 * c.wear; else if (c.mode === 'save') pErr *= 0.6;
+    if (c.trait === 'calm') pErr *= 0.6; else if (c.trait === 'hot') pErr *= 1.5; else if (c.trait === 'cool' && c.chased) pErr *= 0.4;
     pErr += dry ? w * w * 0.35 : w * 0.02;
     const worn = Math.max(0, c.wear - TYRE_CLIFF);   // je weiter über der Klippe, desto gefährlicher
     pErr += worn * worn * 0.7;
@@ -2632,6 +2682,7 @@ function classify() {
 
 // Seltene, unvorhergesehene Ereignisse (im Schnitt etwa 2 pro Saison)
 function randomEvent(notes) {
+  if (window.__PITWALL_TEST) return;   // automatische Tests: keine Zufallsereignisse (Rennabsagen würden die Testabläufe stören)
   if (Math.random() >= 0.11) return;
   const pT = playerTeam(), nxt = state.calendar[state.round + 1], last = state.round + 1 >= state.calendar.length - 1;
   const myRace = raceSeats(state.teamId).filter(d => !d.injured);
@@ -2716,6 +2767,13 @@ function finishRace() {
   });
 
   updateMood(cls);
+  // Leute anderer Teams: Stimmung schwankt mit den Ergebnissen ihres Teams
+  const exp2 = id => 2 * carRank(id) - 0.5;
+  state.drivers.concat(state.staff).forEach(x => {
+    if (!x.teamId || x.teamId === state.teamId || x.retired || (x.role !== 'race' && x.role !== 'reserve' && !isStaff(x))) return;
+    const mine = cls.filter(c => c.team.id === x.teamId), sc = mine.length ? mine.reduce((a, c) => a + (c.dnf ? -0.4 : clamp((exp2(x.teamId) - (cls.indexOf(c) + 1)) / 6, -1, 1)), 0) / mine.length : 0;
+    x.mood = clamp(moodOf(x) + sc * 4 + rand(-3, 3) + (60 - moodOf(x)) * 0.05, 0, 100);
+  });
   // Mitarbeiter sammeln Erfahrung
   const ptsOf = {}; cls.forEach(c => { ptsOf[c.team.id] = (ptsOf[c.team.id] || 0) + (c.ptsWon || 0); });
   const up = [], down = [];
@@ -2791,16 +2849,467 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
   ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
 }
+// Freie Kamera: mit dem Finger verschieben, mit zwei Fingern (oder ＋/－) zoomen, doppelt tippen = zurücksetzen.
+// Beim Verfolgen bleibt der Fahrer im Bild – man schaut nur aus einem anderen Winkel.
+const CAMV = { z: 1, hw: 200, hh: 150, follow: false };
+const camFree = () => (ui.camFree = ui.camFree || { dx: 0, dy: 0, zm: 1 });
+function camClamp() {
+  const G = camFree();
+  G.zm = clamp(G.zm, 0.7, 4);
+  if (CAMV.follow) {   // beim Verfolgen: der Fahrer bleibt im Bild
+    const r = Math.min(CAMV.hw, CAMV.hh) * 0.8 / Math.max(0.5, CAMV.z), d = Math.hypot(G.dx, G.dy);
+    if (d > r) { G.dx *= r / d; G.dy *= r / d; }
+  } else {
+    const lim = f => f * 1.2 / Math.max(0.5, CAMV.z);
+    G.dx = clamp(G.dx, -lim(CAMV.hw), lim(CAMV.hw)); G.dy = clamp(G.dy, -lim(CAMV.hh), lim(CAMV.hh));
+  }
+}
+// ⟲ setzt alles zurück; beim Fahrerwechsel bleiben Neigung, Drehung und Verfolger-Modus erhalten
+function camReset(keepView) { const o = camFree(); ui.camFree = keepView ? { dx: 0, dy: 0, zm: 1, tilt: o.tilt || 0, rot: o.rot || 0, chase: !!o.chase } : { dx: 0, dy: 0, zm: 1, tilt: 0, rot: 0, chase: false }; }
+const TILTS = [0, 0.6, 0.95];   // senkrecht · schräg · flach (Bogenmaß)
+const wrapAng = a => Math.atan2(Math.sin(a), Math.cos(a));
+// Kamera anwenden: Mittelpunkt, Neigung (Strecke wird gestaucht), Drehung, Zoom, Blickpunkt
+function camApply(ctx, cx, cy, z, x, y) {
+  const G = camFree(), t = G.tilt || 0, r = G.rot || 0;
+  ctx.translate(cx, cy + (t ? CAMV.hh * 0.15 * Math.sin(t) : 0));
+  if (t) ctx.scale(1, Math.cos(t));
+  if (r) ctx.rotate(r);
+  ctx.scale(z, z); ctx.translate(-x, -y);
+}
+// Verfolger-Modus: Kamera dreht sich so, dass der Fahrer immer nach oben fährt
+function camChase(heading) {
+  const G = camFree(); if (!G.chase || heading == null) return;
+  G.rot = (G.rot || 0) + wrapAng(-Math.PI / 2 - heading - (G.rot || 0)) * 0.06;
+}
+// Text aufrecht in Bildschirm-Koordinaten (bleibt lesbar, egal wie die Kamera gedreht oder gekippt ist)
+function uprightText(ctx, dpr, txt, x, y, dx, dy, px, fill, align) {
+  const pt = ctx.getTransform().transformPoint(new DOMPoint(x, y));
+  ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = '700 ' + px + 'px system-ui, sans-serif'; ctx.textAlign = align || 'left';
+  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(txt, pt.x / dpr + dx, pt.y / dpr + dy);
+  ctx.fillStyle = fill || '#fff'; ctx.fillText(txt, pt.x / dpr + dx, pt.y / dpr + dy);
+  ctx.restore();
+  return [pt.x / dpr, pt.y / dpr];
+}
+function camBtns() { const G = camFree(); document.querySelectorAll('[data-act="camtilt"]').forEach(b => b.classList.toggle('on', !!G.tilt)); document.querySelectorAll('[data-act="camchase"]').forEach(b => b.classList.toggle('on', !!G.chase)); }
+// Kamera nur per Finger bzw. Maus:
+//  1 Finger / linke Maustaste ziehen  → um den Punkt kreisen (links/rechts) und kippen (hoch/runter)
+//  2 Finger ziehen / rechte Maustaste → verschieben ·  2 Finger auseinander/zusammen, Mausrad → zoomen
+//  doppelt tippen → zurück zur Standardansicht
+function attachCamGestures(cv) {
+  const pts = new Map(); let lastDist = 0, lastAng = 0, lastMid = null, moved = 0, lastTap = 0;
+  const two = () => { const a = [...pts.values()]; return { d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), ang: Math.atan2(a[1].y - a[0].y, a[1].x - a[0].x), mx: (a[0].x + a[1].x) / 2, my: (a[0].y + a[1].y) / 2 }; };
+  const pan = (G, mx, my) => {   // Bildschirm-Verschiebung in Strecken-Koordinaten umrechnen (Drehung und Neigung beachten)
+    const r = -((G.rot || 0) + (CAMV.rot0 || 0)), sy = my / Math.cos(G.tilt || 0);
+    G.dx -= (mx * Math.cos(r) - sy * Math.sin(r)) / CAMV.z; G.dy -= (mx * Math.sin(r) + sy * Math.cos(r)) / CAMV.z;
+  };
+  cv.style.touchAction = 'none';
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+  cv.addEventListener('pointerdown', e => {
+    try { cv.setPointerCapture(e.pointerId); } catch (er) { /* egal */ }
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY, btn: e.button, mouse: e.pointerType === 'mouse' }); moved = 0;
+    if (pts.size === 2) { const t = two(); lastDist = t.d; lastAng = t.ang; lastMid = [t.mx, t.my]; }
+  });
+  cv.addEventListener('pointermove', e => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    const G = camFree(), mx = e.clientX - p.x, my = e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 1) {
+      moved += Math.abs(mx) + Math.abs(my);
+      if (p.mouse && (p.btn === 2 || p.btn === 1 || e.shiftKey)) pan(G, mx, my);
+      else { G.rot = (G.rot || 0) + mx * 0.008; G.tilt = clamp((G.tilt || 0) - my * 0.006, 0, 1.0); G.chase = false; }
+    } else if (pts.size === 2) {
+      const t = two();
+      if (lastDist) {
+        G.zm *= t.d / lastDist;
+        const da = wrapAng(t.ang - lastAng); if (Math.abs(da) > 0.002) G.rot = (G.rot || 0) + da;
+        if (lastMid) pan(G, t.mx - lastMid[0], t.my - lastMid[1]);
+      }
+      lastDist = t.d; lastAng = t.ang; lastMid = [t.mx, t.my]; moved = 99;
+    }
+    camClamp();
+  });
+  const up = e => {
+    pts.delete(e.pointerId); lastDist = 0; lastMid = null;
+    if (e.type === 'pointerup' && moved < 6) { const now = performance.now(); if (now - lastTap < 320) camReset(); lastTap = now; }
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('wheel', e => { e.preventDefault(); camFree().zm *= e.deltaY < 0 ? 1.12 : 0.89; camClamp(); }, { passive: false });
+}
 function setupRaceView() {
   const cv = $('#trackCv');
   raceView = { cv, ctx: cv.getContext('2d'), geo: trackGeo(race.tr), raf: 0, lastT: performance.now(), uiT: 1, cam: null };
+  if (!cv.dataset.cam) { cv.dataset.cam = '1'; attachCamGestures(cv); }
+  raceView.cv3 = $('#track3d');
+  if (use3D() && raceView.cv3) { const v = raceView; loadThree().then(() => { if (raceView === v && !v.r3) { try { build3D(v); } catch (e) { ui.view3d = false; v.cv3.classList.add('hidden'); } } }).catch(() => { ui.view3d = false; if (v.cv3) v.cv3.classList.add('hidden'); }); }
   resizeRace();
   buildCtrl();
   updateRaceUI();
   raceView.raf = requestAnimationFrame(frame);
 }
+/* =========================================================
+   3D-ANSICHT (three.js) – nur Darstellung, die Simulation bleibt gleich
+   ========================================================= */
+let THREE_LOADING = null;
+// nur EINMAL prüfen – jede Prüfung öffnet eine Grafik-Verbindung, und Browser erlauben nur etwa 16 gleichzeitig
+let HAS3D = null;
+const has3D = () => {
+  if (HAS3D !== null) return HAS3D;
+  try { const c = document.createElement('canvas'), gl = window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')); HAS3D = !!gl; const ext = gl && gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext(); } catch (e) { HAS3D = false; }
+  return HAS3D;
+};
+function loadThree() {
+  if (window.THREE) return Promise.resolve();
+  if (THREE_LOADING) return THREE_LOADING;
+  THREE_LOADING = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'lib/three.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+  return THREE_LOADING;
+}
+const use3D = () => ui.view3d !== false && has3D();
+const R3W = { track: 1.7, edge: 2.35, kerb: 0.55, pitOff: 5, pitW: 0.7, lat: 1.0 };   // Maße in Strecken-Einheiten
+// Innen-Normale in Strecken-Koordinaten
+function geoNormal(geo, i) {
+  const N = geo.pts.length, a = geo.pts[(i - 2 + N) % N], b = geo.pts[(i + 2) % N], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+  return geo.cw ? [-dy / l, dx / l] : [dy / l, -dx / l];
+}
+// Band entlang einer Punktfolge (offA..offB = seitlicher Abstand zur Mittellinie), optional mit Farben je Abschnitt
+function ribbonGeo(pts, norms, offA, offB, y, colors, uvLen) {
+  const pos = [], col = [], uv = [], n = pts.length;
+  let dist = 0;
+  for (let k = 0; k < n - 1; k++) {
+    const seg = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]), v0 = dist / (uvLen || 1), v1 = (dist + seg) / (uvLen || 1); dist += seg;
+    if (uvLen) uv.push(0, v0, 1, v0, 0, v1, 1, v0, 1, v1, 0, v1);
+    const p = pts[k], q = pts[k + 1], np = norms[k], nq = norms[k + 1];
+    const a1 = [p[0] + np[0] * offA, p[1] + np[1] * offA], b1 = [p[0] + np[0] * offB, p[1] + np[1] * offB];
+    const a2 = [q[0] + nq[0] * offA, q[1] + nq[1] * offA], b2 = [q[0] + nq[0] * offB, q[1] + nq[1] * offB];
+    pos.push(a1[0], y, a1[1], b1[0], y, b1[1], a2[0], y, a2[1], b1[0], y, b1[1], b2[0], y, b2[1], a2[0], y, a2[1]);
+    if (colors) { const c = colors(k); for (let t = 0; t < 6; t++) col.push(c[0], c[1], c[2]); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  if (colors) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  if (uvLen) g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
+}
+// Viele Einzelteile zu EINER Geometrie mit Farben pro Ecke zusammenfügen – ein Zeichenbefehl statt vieler
+function mergeGeos(parts) {
+  const pos = [], nor = [], col = [];
+  parts.forEach(([g, c]) => {
+    const ng = g.index ? g.toNonIndexed() : g, p = ng.attributes.position.array, n = ng.attributes.normal ? ng.attributes.normal.array : null, cc = ng.attributes.color ? ng.attributes.color.array : null;
+    for (let i = 0; i < p.length; i++) { pos.push(p[i]); nor.push(n ? n[i] : (i % 3 === 1 ? 1 : 0)); }
+    if (cc) for (let i = 0; i < cc.length; i++) col.push(cc[i]);
+    else { const k = new THREE.Color(c); for (let i = 0; i < p.length / 3; i++) col.push(k.r, k.g, k.b); }
+  });
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return out;
+}
+const VCOL_MAT = () => new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+// Autos als Punkte (runde Scheiben in Teamfarbe) – eigene Autos mit weißem Ring
+function mkCarMesh(color, big) {
+  const parts = [], r = big ? 0.5 : 0.42;
+  const disc = (rad, h, y, c) => { const g = new THREE.CylinderGeometry(rad, rad, h, 24); g.translate(0, y, 0); parts.push([g, c]); };
+  const sh = new THREE.CircleGeometry(r * 1.15, 20); sh.rotateX(-Math.PI / 2); sh.translate(0.08, 0.13, 0.08); parts.push([sh, 0x16181c]);   // Schatten
+  if (big) disc(r + 0.13, 0.2, 0.24, 0xffffff);          // weißer Ring
+  else disc(r + 0.06, 0.2, 0.24, 0x101114);              // dunkler Rand
+  disc(r, 0.24, 0.27, color);                            // Scheibe in Teamfarbe
+  const top = new THREE.CylinderGeometry(r * 0.55, r * 0.55, 0.02, 20); top.translate(0, 0.4, 0); parts.push([top, new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.35)]);   // heller Glanzpunkt
+  return new THREE.Mesh(mergeGeos(parts), VCOL_MAT());
+}
+// Kleine selbst gemalte Texturen (kein Bild-Download nötig)
+function canvasTex(w, h, draw, rx, ry) {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx || 1, ry || 1); t.anisotropy = 4;
+  return t;
+}
+function noiseFill(g, w, h, base, cols, n, size) {
+  g.fillStyle = base; g.fillRect(0, 0, w, h);
+  for (let i = 0; i < n; i++) { g.fillStyle = cols[i % cols.length]; const s = size * (0.5 + Math.random()); g.fillRect(Math.random() * w, Math.random() * h, s, s); }
+}
+// Senkrechte Wand entlang einer Linie (Reifenstapel/Leitplanke), Farben je Abschnitt
+function wallGeo(pts, norms, off, h, colors) {
+  const pos = [], col = [];
+  for (let k = 0; k < pts.length - 1; k++) {
+    const p = pts[k], q = pts[k + 1], a = [p[0] + norms[k][0] * off, p[1] + norms[k][1] * off], b = [q[0] + norms[k + 1][0] * off, q[1] + norms[k + 1][1] * off];
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 4) continue;   // Sprünge (Lücken) auslassen
+    pos.push(a[0], 0, a[1], b[0], 0, b[1], a[0], h, a[1], b[0], 0, b[1], b[0], h, b[1], a[0], h, a[1]);
+    const c = colors(k); for (let t = 0; t < 6; t++) col.push(c[0], c[1], c[2]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+// Ebenen-Höhen: klar getrennt, damit nichts flimmert
+const Y3 = { edge: 0.02, gravel: 0.035, pit: 0.05, asphalt: 0.06, line: 0.085, kerb: 0.09, start: 0.1 };
+function build3D(v) {
+  const geo = v.geo, N = geo.pts.length, th = geo.theme;
+  const dpr = window.devicePixelRatio || 1;
+  const renderer = new THREE.WebGLRenderer({ canvas: v.cv3, antialias: dpr < 2, powerPreference: 'low-power' });
+  renderer.setPixelRatio(Math.min(1.5, dpr));
+  // Geht die Verbindung zur Grafikkarte verloren: sofort 2D zeigen, 3D später neu aufbauen
+  if (!v.cv3.dataset.lostHook) {
+    v.cv3.dataset.lostHook = '1';
+    v.cv3.addEventListener('webglcontextlost', e => { e.preventDefault(); if (raceView && raceView.cv3 === v.cv3) { raceView.r3 = null; raceView.cv3.classList.add('hidden'); } });
+    v.cv3.addEventListener('webglcontextrestored', () => { if (raceView && raceView.cv3 === v.cv3 && use3D() && !raceView.r3) { try { build3D(raceView); raceView.cv3.classList.remove('hidden'); } catch (e) { /* bleibt 2D */ } } });
+  }
+  const rnd = seedRng(geo.seed + '|3d');
+  const scene = new THREE.Scene();
+  // Himmel mit Verlauf, Nebel in Horizontfarbe
+  const horizon = th === 'desert' ? '#e8d9b8' : '#cfe3f2', top = th === 'desert' ? '#6fa6d6' : '#4f8fd0';
+  scene.background = canvasTex(4, 256, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, top); gr.addColorStop(0.75, horizon); gr.addColorStop(1, horizon); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
+  scene.background.wrapS = scene.background.wrapT = THREE.ClampToEdgeWrapping;
+  scene.fog = new THREE.Fog(horizon, 160, 420);
+  scene.add(new THREE.HemisphereLight(0xdff0ff, th === 'desert' ? 0x8a7350 : 0x40632f, 0.95));
+  const sun = new THREE.DirectionalLight(0xfff0d8, 0.85); sun.position.set(60, 90, 30); scene.add(sun);
+  const cx = geo.minX + geo.w / 2, cz = geo.minY + geo.h / 2;
+  // Boden: gemähter Rasen / Wüstensand / Stadt
+  const groundTex = th === 'desert'
+    ? canvasTex(256, 256, (g, w, h) => noiseFill(g, w, h, '#c9ab74', ['#bd9d64', '#d4b884', '#c2a26a'], 900, 4), 70, 70)
+    : th === 'city'
+      ? canvasTex(256, 256, (g, w, h) => { noiseFill(g, w, h, '#53794a', ['#4b7043', '#5b8350', '#476a40'], 700, 3); }, 70, 70)
+      : canvasTex(256, 256, (g, w, h) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#4f8a43' : '#47803d'; g.fillRect(0, i * h / 8, w, h / 8); } for (let i = 0; i < 1400; i++) { g.fillStyle = ['#3f7436', '#5a9a4c', '#44803a'][i % 3]; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } }, 45, 45);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ map: groundTex }));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, 0, cz); scene.add(ground);
+  // Strecke: dunkler Rand, Asphalt mit Körnung, weiße Begrenzungslinien
+  const pts = geo.pts.concat([geo.pts[0]]), norms = pts.map((_, k) => geoNormal(geo, k % N));
+  scene.add(new THREE.Mesh(ribbonGeo(pts, norms, -R3W.edge - 0.25, R3W.edge + 0.25, Y3.edge), new THREE.MeshLambertMaterial({ color: 0x3a3d44 })));
+  const asphaltTex = canvasTex(128, 128, (g, w, h) => noiseFill(g, w, h, '#5a5f69', ['#50555e', '#666b75', '#4b5059', '#6d727c'], 2600, 2));
+  const asphalt = new THREE.MeshLambertMaterial({ map: asphaltTex, color: 0xffffff });
+  scene.add(new THREE.Mesh(ribbonGeo(pts, norms, -R3W.track, R3W.track, Y3.asphalt, null, 3), asphalt));
+  const lineMat = new THREE.MeshLambertMaterial({ color: 0xf2f2f2 });
+  scene.add(new THREE.Mesh(ribbonGeo(pts, norms, -R3W.track + 0.05, -R3W.track + 0.2, Y3.line), lineMat));
+  scene.add(new THREE.Mesh(ribbonGeo(pts, norms, R3W.track - 0.2, R3W.track - 0.05, Y3.line), lineMat));
+  // Randsteine rot/weiß + Kiesbett außen in den Kurven
+  const kerbCol = k => (k % 2 ? [0.86, 0.13, 0.13] : [0.96, 0.96, 0.96]);
+  let run = []; const kerbParts = [], gravelParts = [];
+  const flush = () => {
+    if (run.length > 1) {
+      const p2 = run.map(i => geo.pts[i % N]), n2 = run.map(i => geoNormal(geo, i % N));
+      [[-R3W.edge, -R3W.track], [R3W.track, R3W.edge]].forEach(([a, b]) => kerbParts.push([ribbonGeo(p2, n2, a, b, Y3.kerb, kerbCol), 0xffffff]));
+      [[-R3W.edge - 2.6, -R3W.edge - 0.25], [R3W.edge + 0.25, R3W.edge + 2.6]].forEach(([a, b]) => gravelParts.push([ribbonGeo(p2, n2, a, b, Y3.gravel), 0xd8c49a]));
+    }
+    run = [];
+  };
+  for (let k = 0; k <= N; k++) { if (geo.kerb[k % N]) run.push(k); else flush(); }
+  flush();
+  if (kerbParts.length) scene.add(new THREE.Mesh(mergeGeos(kerbParts), VCOL_MAT()));
+  if (gravelParts.length) scene.add(new THREE.Mesh(mergeGeos(gravelParts), VCOL_MAT()));
+  // Start/Ziel: Schachbrett
+  const chk = canvasTex(64, 16, (g, w, h) => { for (let x = 0; x < 8; x++) for (let y = 0; y < 2; y++) { g.fillStyle = (x + y) % 2 ? '#111' : '#fff'; g.fillRect(x * 8, y * 8, 8, 8); } });
+  scene.add(new THREE.Mesh(ribbonGeo([geo.pts[0], geoPoint(geo, 0.004)], [geoNormal(geo, 0), geoNormal(geo, 0)], -R3W.track, R3W.track, Y3.start, null, 100), new THREE.MeshLambertMaterial({ map: chk })));
+  // Boxengasse
+  const k0 = Math.round(-PIT_IN / TRACK_L * N), k1 = Math.round(PIT_OUT / TRACK_L * N), pp = [], pn = [], pitIdx = new Set();
+  for (let k = k0; k <= k1; k++) {
+    const i = mod(k, N), m = k / N * TRACK_L, nn = geoNormal(geo, i), o = R3W.pitOff * clamp(Math.min((m + PIT_IN) / 60, (PIT_OUT - m) / 60), 0, 1);
+    pp.push([geo.pts[i][0] + nn[0] * o, geo.pts[i][1] + nn[1] * o]); pn.push(nn); pitIdx.add(i);
+  }
+  scene.add(new THREE.Mesh(ribbonGeo(pp, pn, -R3W.pitW, R3W.pitW, Y3.pit, null, 3), new THREE.MeshLambertMaterial({ map: asphaltTex, color: 0xcfd3da })));
+  // Begrenzung: rot-weiße Reifenstapel/Leitplanken entlang der Strecke (innen an der Boxengasse offen)
+  const barrierCol = k => (Math.floor(k / 2) % 2 ? [0.82, 0.16, 0.16] : [0.93, 0.93, 0.93]);
+  const wallIdx = [...Array(N + 1).keys()], startGap = Math.round(N * 0.05), outerIdx = wallIdx.filter(k => k > startGap && k < N - startGap);   // an Start/Ziel steht die Tribüne
+  scene.add(new THREE.Mesh(wallGeo(outerIdx.map(k => geo.pts[k % N]), outerIdx.map(k => geoNormal(geo, k % N)), -(R3W.edge + 3.2), 0.45, barrierCol), VCOL_MAT()));
+  const innerRun = wallIdx.filter(k => !pitIdx.has(k % N) && !pitIdx.has((k + 3) % N) && !pitIdx.has((k - 3 + N) % N));
+  const segs = []; let cur = [];
+  innerRun.forEach((k, j) => { if (j && k !== innerRun[j - 1] + 1) { segs.push(cur); cur = []; } cur.push(k); }); segs.push(cur);
+  segs.filter(sg => sg.length > 2).forEach(sg => scene.add(new THREE.Mesh(wallGeo(sg.map(k => geo.pts[k % N]), sg.map(k => geoNormal(geo, k % N)), R3W.edge + 3.2, 0.45, barrierCol), VCOL_MAT())));
+  // Boxen: offene Garagen (Boden, Rück- und Seitenwände, Dach, Team-Schild), Haltefelder auf der Gasse, Boxenmauer
+  const garParts = [];
+  const part = (w, h, d, lx, ly, lz, ang, ox, oz, col) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(lx, ly, lz); g.rotateY(ang); g.translate(ox, 0, oz); garParts.push([g, col]); };
+  state.teams.forEach(t => {
+    const i = Math.floor(mod(boxPos(t.id), TRACK_L) / TRACK_L * N) % N, nn = geoNormal(geo, i), p = geo.pts[i], ang = -Math.atan2(nn[1], nn[0]);
+    const tc = new THREE.Color(t.color), mine = t.id === state.teamId;
+    const gx = p[0] + nn[0] * (R3W.pitOff + 1.75), gz = p[1] + nn[1] * (R3W.pitOff + 1.75);   // lokale x-Achse zeigt von der Gasse weg
+    part(2.0, 0.06, 1.8, 0, 0.03, 0, ang, gx, gz, 0x2a2d33);            // Boden
+    part(0.12, 1.35, 1.8, 0.95, 0.675, 0, ang, gx, gz, 0xe4e6ea);       // Rückwand
+    part(0.03, 0.7, 1.3, 0.88, 0.75, 0, ang, gx, gz, tc);               // Team-Wand innen
+    part(2.0, 1.35, 0.1, 0, 0.675, 0.88, ang, gx, gz, 0xd2d5da);        // Seitenwände
+    part(2.0, 1.35, 0.1, 0, 0.675, -0.88, ang, gx, gz, 0xd2d5da);
+    part(2.15, 0.14, 1.95, 0, 1.42, 0, ang, gx, gz, 0xbfc3ca);          // Dach
+    part(0.12, 0.34, 1.95, -1.02, 1.22, 0, ang, gx, gz, tc);            // Team-Schild über der Einfahrt
+    part(0.5, 0.5, 0.35, 0.55, 0.25, 0.55, ang, gx, gz, mine ? 0x444b55 : 0x3a3f47);   // Werkzeugwagen
+    part(0.5, 0.35, 0.35, 0.55, 0.18, -0.55, ang, gx, gz, 0x111318);    // Reifenstapel
+    // Haltefeld auf der Boxengasse in Teamfarbe mit weißem Rand
+    const bx = p[0] + nn[0] * R3W.pitOff, bz = p[1] + nn[1] * R3W.pitOff;
+    part(1.25, 0.012, 1.8, 0, Y3.pit + 0.012, 0, ang, bx, bz, 0xf0f0f0);
+    part(1.05, 0.014, 1.6, 0, Y3.pit + 0.016, 0, ang, bx, bz, tc.clone().multiplyScalar(0.8));
+  });
+  // Boxengebäude dahinter (eine lange Front mit Glasband)
+  const pbIdx = [];
+  for (let k = k0; k <= k1; k++) { const m = k / N * TRACK_L; if (m > -PIT_IN + 70 && m < PIT_OUT - 70) pbIdx.push(mod(k, N)); }
+  if (pbIdx.length > 2) {
+    const ptsB = pbIdx.map(i => geo.pts[i]), nB = pbIdx.map(i => geoNormal(geo, i));
+    const off = R3W.pitOff + 2.75 + 0.9;
+    for (let k = 0; k < ptsB.length - 1; k += 2) {
+      const a = ptsB[k], b = ptsB[Math.min(k + 2, ptsB.length - 1)], na = nB[k], len = Math.hypot(b[0] - a[0], b[1] - a[1]) + 0.05, ang = -Math.atan2(na[1], na[0]);
+      const mx = (a[0] + b[0]) / 2 + na[0] * off, mz = (a[1] + b[1]) / 2 + na[1] * off;
+      part(1.8, 2.6, len, 0, 1.3, 0, ang, mx, mz, 0xd9dce1);
+      part(1.82, 0.5, len, 0, 2.05, 0, ang, mx, mz, 0x2f4f6c);
+    }
+  }
+  scene.add(new THREE.Mesh(mergeGeos(garParts), VCOL_MAT()));
+  // Boxenmauer zwischen Strecke und Gasse + weiße Linie am Rand der Gasse
+  const pwIdx = [];
+  for (let k = k0; k <= k1; k++) { const m = k / N * TRACK_L; if (m > -PIT_IN + 55 && m < PIT_OUT - 55) pwIdx.push(mod(k, N)); }
+  if (pwIdx.length > 2) {
+    scene.add(new THREE.Mesh(wallGeo(pwIdx.map(i => geo.pts[i]), pwIdx.map(i => geoNormal(geo, i)), R3W.pitOff - R3W.pitW - 0.35, 0.55, k => [0.82, 0.83, 0.86]), VCOL_MAT()));
+    scene.add(new THREE.Mesh(ribbonGeo(pwIdx.map(i => geo.pts[i]), pwIdx.map(i => geoNormal(geo, i)), R3W.pitOff - R3W.pitW, R3W.pitOff - R3W.pitW + 0.08, Y3.pit + 0.02), new THREE.MeshLambertMaterial({ color: 0xf2f2f2 })));
+  }
+  // Umgebung
+  const trees = [], palms = [], bldParts = [], lakeParts = [], shoreParts = [], sandParts = [], standParts = [];
+  const BLD = [0xd9d4c7, 0xbfc6cf, 0xc9a98a, 0x9aa7b3, 0xe3dccd, 0xa89f94];
+  decorItems(geo).forEach(it => {
+    if (it.t === 'lake') {
+      const g = new THREE.CircleGeometry(it.r, 28); g.rotateX(-Math.PI / 2); g.scale(1, 1, it.e); g.rotateY(-it.rot); g.translate(it.x, 0.03, it.y); lakeParts.push([g, 0x2f78ad]);
+      const s = new THREE.CircleGeometry(it.r + 0.7, 28); s.rotateX(-Math.PI / 2); s.scale(1, 1, (it.r * it.e + 0.7) / (it.r + 0.7)); s.rotateY(-it.rot); s.translate(it.x, 0.015, it.y); shoreParts.push([s, 0xd9c79c]);
+    } else if (it.t === 'sand') { const g = new THREE.CircleGeometry(it.r, 20); g.rotateX(-Math.PI / 2); g.scale(1, 1, 0.55); g.translate(it.x, 0.02, it.y); sandParts.push([g, 0xd8bd88]); }
+    else if (it.t === 'bld') {
+      const w = it.r * 1.6, d = w * it.h + 0.6, h = 1.4 + it.r * it.h * 2.4, c = BLD[Math.floor(rnd() * BLD.length)];
+      const g = new THREE.BoxGeometry(w, h, d); g.translate(it.x, h / 2, it.y); bldParts.push([g, c]);
+      const r = new THREE.BoxGeometry(w + 0.2, 0.18, d + 0.2); r.translate(it.x, h + 0.09, it.y); bldParts.push([r, 0x5b4d45]);
+      for (let f = 0; f < Math.floor(h / 1.1); f++) { const win = new THREE.BoxGeometry(w + 0.02, 0.22, d + 0.02); win.translate(it.x, 0.75 + f * 1.1, it.y); bldParts.push([win, 0x3c5670]); }
+    } else if (it.t === 'tree') trees.push(it);
+    else if (it.t === 'palm') palms.push(it);
+    else if (it.t === 'stand') {
+      // Tribüne: Stufen mit buntem Publikum und Dach
+      const ang = -Math.atan2(it.uy, it.ux), bx = it.x + it.ux * it.len / 2, bz = it.y + it.uy * it.len / 2, nx = -it.uy, nz = it.ux;
+      for (let st = 0; st < 4; st++) {
+        const g = new THREE.BoxGeometry(it.len, 0.45 + st * 0.45, 0.6); g.rotateY(ang); g.translate(bx + nx * (st * 0.6 - 0.9), (0.45 + st * 0.45) / 2, bz + nz * (st * 0.6 - 0.9)); standParts.push([g, 0x9aa1ab]);
+        for (let p = 0; p < it.len * 3; p++) { const fan = new THREE.BoxGeometry(0.22, 0.25, 0.22), along = (p / (it.len * 3) - 0.5) * it.len * 0.95; fan.translate(bx + it.ux * along + nx * (st * 0.6 - 0.9), 0.45 + st * 0.45 + 0.12, bz + it.uy * along + nz * (st * 0.6 - 0.9)); standParts.push([fan, ['#e53935', '#fdd835', '#1e88e5', '#ffffff', '#43a047', '#fb8c00'][Math.floor(rnd() * 6)]]); }
+      }
+      const roof = new THREE.BoxGeometry(it.len + 0.4, 0.12, 2.8); roof.rotateY(ang); roof.translate(bx + nx * 0.1, 2.9, bz + nz * 0.1); standParts.push([roof, 0xeeeeee]);
+    }
+  });
+  [[lakeParts, 0], [shoreParts, 0], [sandParts, 0], [bldParts, 0], [standParts, 0]].forEach(([l]) => { if (l.length) scene.add(new THREE.Mesh(mergeGeos(l), VCOL_MAT())); });
+  // Bäume in verschiedenen Grüntönen
+  const inst = (list, geom, mat, sy, yOff, colors) => {
+    if (!list.length) return;
+    const im = new THREE.InstancedMesh(geom, mat, list.length), M = new THREE.Matrix4(), C = new THREE.Color();
+    list.forEach((it, k) => { const s = it.r * 0.75; M.makeScale(s, s * sy, s); M.setPosition(it.x, yOff * s * sy, it.y); im.setMatrixAt(k, M); if (colors) { C.set(colors[Math.floor(rnd() * colors.length)]); im.setColorAt(k, C); } });
+    scene.add(im);
+  };
+  inst(trees, new THREE.ConeGeometry(1, 2.4, 8), new THREE.MeshLambertMaterial({ color: 0xffffff }), 1, 1.45, ['#2d6a34', '#3b7d3a', '#255c2d', '#4a8a3c', '#2f7040']);
+  inst(trees, new THREE.CylinderGeometry(0.16, 0.22, 1.0, 6), new THREE.MeshLambertMaterial({ color: 0x6b4a2b }), 1, 0.5);
+  inst(palms, new THREE.SphereGeometry(1, 9, 6), new THREE.MeshLambertMaterial({ color: 0xffffff }), 0.5, 4.4, ['#3f8045', '#4e9150', '#367a3d']);
+  inst(palms, new THREE.CylinderGeometry(0.11, 0.16, 2.2, 6), new THREE.MeshLambertMaterial({ color: 0x8a6a3e }), 1, 1.1);
+  // Autos
+  const cars = new Map();
+  race.cars.forEach(c => { const m = mkCarMesh(c.team.color, c.isP); scene.add(m); cars.set(c, m); });
+  const sc = mkCarMesh('#ffb300', false); sc.visible = false; scene.add(sc);
+  scene.traverse(o => { if (o.isMesh && o.material) o.material.side = THREE.DoubleSide; });
+  const camera = new THREE.PerspectiveCamera(45, 1, 0.3, 900);
+  const portrait = v.cv3.clientHeight > v.cv3.clientWidth - (v.tw || 0);
+  let perim = 0; for (let k = 0; k < N; k++) { const a = geo.pts[k], b = geo.pts[(k + 1) % N]; perim += Math.hypot(b[0] - a[0], b[1] - a[1]); }
+  v.r3 = { renderer, scene, camera, cars, sc, asphalt, uPerM: perim / TRACK_L, center: [cx, cz], size: Math.max(geo.w, geo.h), tgt: null, rot0: portrait && geo.w > geo.h * 1.1 ? Math.PI / 2 : 0 };
+  resize3D(v);
+}
+function resize3D(v) {
+  if (!v.r3) return;
+  const W = v.cv3.clientWidth, H = v.cv3.clientHeight;
+  v.r3.renderer.setSize(W, H, false); v.r3.camera.aspect = W / Math.max(1, H);
+  // Bildmitte in den freien Bereich rechts vom Zeitenturm schieben
+  const tw = v.tw || 0; if (tw) v.r3.camera.setViewOffset(W, H, -tw / 2, 0, W, H); else v.r3.camera.clearViewOffset();
+  v.r3.camera.updateProjectionMatrix();
+}
+function dispose3D(v) { if (v && v.r3) { const r = v.r3.renderer; v.r3 = null; try { r.dispose(); r.forceContextLoss(); } catch (e) { /* egal */ } } }
+// Position eines Autos in Strecken-Koordinaten (inkl. seitlicher Lage und Boxengasse)
+function carPose3D(c, extra) {
+  const geo = raceView.geo, L = race.L, N = geo.pts.length, d = c.dist + (c.visOff || 0) + (extra || 0), f = mod(d, L) / L;
+  const p = geoPoint(geo, f), q = geoPoint(geo, f + 0.0015), nn = geoNormal(geo, Math.floor(f * N) % N);
+  let off = c.pit ? 0 : -(c.lat || 0) * R3W.lat;
+  if (c.pit) { const rel = relPos(d); off = R3W.pitOff * clamp(Math.min((rel + PIT_IN) / 60, (PIT_OUT - rel) / 60), 0, 1); }
+  return { x: p[0] + nn[0] * off, z: p[1] + nn[1] * off, a: Math.atan2(q[1] - p[1], q[0] - p[0]) };
+}
+function render3D() {
+  const v = raceView, R3 = v.r3, R = race, { camera } = R3, G = camFree();
+  R3.asphalt.color.set(mixColor('#ffffff', '#7d93b5', clamp(R.wet, 0, 1)));
+  const fc = ui.follow >= 0 ? pcs()[ui.follow] : null;
+  // Nur fürs Bild: berührt ein Auto seinen Vordermann in derselben Spur, wird es weich ein Stück zurückgesetzt
+  const carLenM = 1.05 / R3.uPerM, carW = 0.85;   // Durchmesser eines Punkts im Bild + kleiner Abstand
+  const list = R.cars.filter(c => !c.dnf && !c.pit).map(c => ({ c, s: mod(c.dist + (c.visOff || 0), R.L), lat: -(c.lat || 0) * R3W.lat })).sort((a, b) => b.s - a.s);
+  for (let i = 1; i < list.length; i++) {
+    const b = list[i];
+    for (let j = i - 1; j >= 0 && list[j].s - b.s < carLenM * 1.2; j--) {
+      const a = list[j];
+      if (Math.abs(a.lat - b.lat) < carW && a.s - b.s < carLenM) b.s = a.s - carLenM;
+    }
+  }
+  const want = new Map(list.map(x => [x.c, x.s - mod(x.c.dist + (x.c.visOff || 0), R.L)]));
+  for (const [c, m] of R3.cars) {
+    const tgt = want.get(c) || 0;
+    c._sep = (c._sep || 0) + (tgt - (c._sep || 0)) * 0.25;
+    if (Math.abs(c._sep) < 0.01) c._sep = 0;
+    const ps = carPose3D(c, c._sep); m.position.set(ps.x, 0, ps.z); m.rotation.y = -ps.a; m.visible = !c.dnf || c.isP;
+  }
+  if (R.sc.active) { let lead = null; for (const c of R.cars) if (running(c) && !c.pit && (!lead || c.dist > lead.dist)) lead = c; if (lead) { const ps = carPose3D(Object.assign({}, lead, { dist: lead.dist + 80, lat: 0, visOff: 0 })); R3.sc.position.set(ps.x, 0, ps.z); R3.sc.rotation.y = -ps.a; R3.sc.visible = true; } } else R3.sc.visible = false;
+  // Kamera: Übersicht oder Fahrer folgen · 1 Finger kreist/kippt, 2 Finger verschieben/zoomen
+  let tx, tz, dist;
+  if (fc && running(fc)) { const ps = carPose3D(fc); tx = ps.x; tz = ps.z; dist = 16 / G.zm; }
+  else {
+    // ganze Strecke in den freien Bereich einpassen (breite Strecken im Hochformat um 90° gedreht – wie in 2D)
+    const geo = v.geo, visW = Math.max(60, v.cv3.clientWidth - v.tw), visH = Math.max(60, v.cv3.clientHeight - 38);
+    const ex = R3.rot0 ? geo.h : geo.w, ey = R3.rot0 ? geo.w : geo.h, t2 = 2 * Math.tan(camera.fov * Math.PI / 360);
+    tx = R3.center[0]; tz = R3.center[1]; dist = Math.max(ex * visH / visW, ey) / t2 * 1.12 / G.zm;
+  }
+  tx += G.dx; tz += G.dy;
+  if (!R3.tgt) R3.tgt = { x: tx, z: tz }; else { R3.tgt.x += (tx - R3.tgt.x) * 0.25; R3.tgt.z += (tz - R3.tgt.z) * 0.25; }
+  const polar = 0.06 + (G.tilt || 0) * 1.2, az = (G.rot || 0) + R3.rot0;
+  camera.position.set(R3.tgt.x + Math.sin(polar) * Math.sin(az) * dist, Math.cos(polar) * dist, R3.tgt.z + Math.sin(polar) * Math.cos(az) * dist);
+  camera.up.set(-Math.sin(az), 0, -Math.cos(az)).normalize().lerp(new THREE.Vector3(0, 1, 0), polar > 0.25 ? 1 : polar / 0.25);
+  camera.lookAt(R3.tgt.x, 0, R3.tgt.z);
+  const near = clamp(dist * 0.03, 0.25, 6), far = dist * 4 + 420;
+  if (Math.abs(camera.near - near) > 0.01 || Math.abs(camera.far - far) > 1) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
+  // Pixel pro Strecken-Einheit am Zielpunkt – fürs Verschieben mit den Fingern
+  const H = v.cv3.clientHeight || 300;
+  Object.assign(CAMV, { z: H / (2 * dist * Math.tan(camera.fov * Math.PI / 360)), hw: v.cv3.clientWidth / 2, hh: H / 2, follow: !!(fc && running(fc)), rot0: R3.rot0 });
+  R3.renderer.render(R3.scene, camera);
+}
+// Namen über den Autos (aufrecht, auf der 2D-Ebene darüber)
+function draw3DLabels() {
+  const v = raceView, { ctx, dpr, W, H } = v, R3 = v.r3, cam = R3.camera, labels = [];
+  const zoomed = CAMV.z > 6;
+  let pIdx = 0;
+  for (const [c, m] of R3.cars) {
+    if (!running(c) && !c.isP) continue;
+    if (!c.isP && !zoomed) continue;
+    const p = new THREE.Vector3(m.position.x, 1.1, m.position.z).project(cam);
+    if (p.z > 1) continue;
+    const sx = (p.x + 1) / 2 * W, sy = (1 - p.y) / 2 * (v.cv3.clientHeight || H);
+    if (sx < v.tw + 4 || sx > W - 40 || sy < 0 || sy > H) continue;
+    if (!c.isP && labels.some(q => Math.abs(q[0] - sx) < 24 && Math.abs(q[1] - sy) < 11)) continue;
+    labels.push([sx, sy]);
+    ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = '700 ' + (c.isP ? 11 : 9) + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
+    const yy = sy - (c.isP ? (pIdx++ === 0 ? 8 : 20) : 6);
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(c.d.short, sx, yy);
+    ctx.fillStyle = c.isP ? '#fff' : '#cfd3db'; ctx.fillText(c.d.short, sx, yy);
+    ctx.restore();
+  }
+}
+
+function drawRain(ctx, dpr, W, H, R) {
+  // Regen: Tropfen je nach Stärke, Strecke dunkler
+  const rainNow = rainAt(R.plan || [], Math.max(0, leaderLap()));
+  if (rainNow > 0.02 || R.wet > 0.25) {
+    ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = 'rgba(12,22,40,' + (0.08 + 0.2 * Math.max(rainNow, R.wet * 0.5)) + ')'; ctx.fillRect(0, 0, W, H);
+    if (rainNow > 0.02) {
+      const n = Math.round(30 + 260 * rainNow);
+      ctx.strokeStyle = 'rgba(175,205,255,' + (0.25 + 0.35 * rainNow) + ')'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) { const x = Math.random() * (W + 20), y = Math.random() * H, l = 5 + rainNow * 7; ctx.moveTo(x, y); ctx.lineTo(x - l * 0.35, y + l); }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
 function stopRace() {
-  if (raceView) cancelAnimationFrame(raceView.raf);
+  if (raceView) { cancelAnimationFrame(raceView.raf); dispose3D(raceView); }
   raceView = null;
   closeSheet(true);
 }
@@ -2815,6 +3324,7 @@ function resizeRace() {
   raceView.gfx = buildTrackGfx(geo, raceView.fit, true);
   const tower = $('#tower'); if (tower) tower.classList.toggle('hidden', !ui.tower);
   const tk = $('#ticker'); if (tk) tk.style.left = tw + 'px';
+  resize3D(raceView);   // nach der Turmbreite – die 3D-Bildmitte hängt davon ab
 }
 window.addEventListener('resize', () => { resizeRace(); if (ui.screen === 'quali') setupQualiView(); if (ui.screen === 'hq' && ui.tab === 'home' && state) drawMini('miniCv', curTrack()); });
 
@@ -2865,6 +3375,7 @@ function drawRace() {
   const v = raceView, { ctx, dpr, W, H, fit, gfx, geo } = v, R = race, N = geo.pts.length;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
+  if (v.r3 && use3D()) { render3D(); draw3DLabels(); drawRain(ctx, dpr, W, H, R); return; }
 
   // Kamera (Fahrer verfolgen)
   let z = 1;
@@ -2873,9 +3384,16 @@ function drawRace() {
     const pose = poseAt(fc.dist + (fc.visOff || 0), !!fc.pit);
     if (!v.cam) v.cam = { x: pose.x, y: pose.y };
     v.cam.x += (pose.x - v.cam.x) * 0.3; v.cam.y += (pose.y - v.cam.y) * 0.3;
-    z = 2.2;
-    ctx.translate(v.tw + (W - v.tw) / 2, (H - 38) / 2); ctx.scale(z, z); ctx.translate(-v.cam.x, -v.cam.y);
-  } else v.cam = null;
+    const G = camFree(); z = 2.2 * G.zm;
+    Object.assign(CAMV, { z, hw: (W - v.tw) / 2, hh: (H - 38) / 2, follow: true, rot0: 0 });
+    camChase(pose.a);
+    camApply(ctx, v.tw + (W - v.tw) / 2, (H - 38) / 2, z, v.cam.x + G.dx, v.cam.y + G.dy);
+  } else {
+    v.cam = null;
+    const G = camFree(), cx = v.tw + (W - v.tw) / 2, cy = (H - 38) / 2; z = G.zm;
+    Object.assign(CAMV, { z, hw: (W - v.tw) / 2, hh: (H - 38) / 2, follow: false, rot0: 0 });
+    if (z !== 1 || G.dx || G.dy || G.tilt || G.rot) camApply(ctx, cx, cy, z, cx + G.dx, cy + G.dy);
+  }
 
   drawTrackBase(ctx, geo, fit, gfx, R.wet, true);
 
@@ -2914,33 +3432,16 @@ function drawRace() {
       ctx.beginPath(); ctx.arc(ps.x, ps.y, 3.3 * s, 0, Math.PI * 2);
       ctx.fillStyle = c.team.color; ctx.fill();
       ctx.lineWidth = c.isP ? 1.8 : 1; ctx.strokeStyle = c.isP ? '#fff' : 'rgba(0,0,0,.9)'; ctx.stroke();
-      const lx = ps.x + 8 / (z > 1 ? z : 1), ly = ps.y + (c.isP ? 0 : -6 / (z > 1 ? z * 0.75 : 1)), gapL = 15 / (z > 1 ? z : 1);
-      const free = c.isP || !labels.some(q => Math.abs(q[0] - lx) < gapL * 1.6 && Math.abs(q[1] - ly) < gapL * 0.75);
-      if ((c.isP || z > 1) && free) {
+      // Namen aufrecht in Bildschirm-Koordinaten – auch bei gedrehter oder gekippter Kamera lesbar
+      const sp = ctx.getTransform().transformPoint(new DOMPoint(ps.x, ps.y)), lx = sp.x / dpr + 8, ly = sp.y / dpr + (c.isP ? 0 : -6);
+      const free = c.isP || !labels.some(q => Math.abs(q[0] - lx) < 24 && Math.abs(q[1] - ly) < 11);
+      if ((c.isP || z > 1) && free && lx - 8 > v.tw && lx < W - 40) {
         labels.push([lx, ly]);
-        const fsz = c.isP ? 11 : 9;
-        ctx.font = '700 ' + (fsz / (z > 1 ? z * 0.75 : 1)) + 'px system-ui, sans-serif';
-        const off = (c.isP ? (pIdx++ === 0 ? -9 : 18) : -6) / (z > 1 ? z * 0.75 : 1);
-        ctx.lineWidth = 3 / (z > 1 ? z * 0.75 : 1); ctx.strokeStyle = 'rgba(0,0,0,.8)';
-        ctx.strokeText(c.d.short, ps.x + 8 / (z > 1 ? z : 1), ps.y + off);
-        ctx.fillStyle = c.isP ? '#fff' : '#cfd3db'; ctx.fillText(c.d.short, ps.x + 8 / (z > 1 ? z : 1), ps.y + off);
+        uprightText(ctx, dpr, c.d.short, ps.x, ps.y, 8, c.isP ? (pIdx++ === 0 ? -9 : 18) : -6, c.isP ? 11 : 9, c.isP ? '#fff' : '#cfd3db');
       }
     }
   }
-  // Regen: Tropfen je nach Stärke, Strecke dunkler
-  const rainNow = rainAt(R.plan || [], Math.max(0, leaderLap()));
-  if (rainNow > 0.02 || R.wet > 0.25) {
-    ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = 'rgba(12,22,40,' + (0.08 + 0.2 * Math.max(rainNow, R.wet * 0.5)) + ')'; ctx.fillRect(0, 0, W, H);
-    if (rainNow > 0.02) {
-      const n = Math.round(30 + 260 * rainNow);
-      ctx.strokeStyle = 'rgba(175,205,255,' + (0.25 + 0.35 * rainNow) + ')'; ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let i = 0; i < n; i++) { const x = Math.random() * (W + 20), y = Math.random() * H, l = 5 + rainNow * 7; ctx.moveTo(x, y); ctx.lineTo(x - l * 0.35, y + l); }
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
+  drawRain(ctx, dpr, W, H, R);
   // Safety-Car
   if (R.sc.active) {
     let lead = null;
@@ -3308,8 +3809,13 @@ const R_SCREENS = {
       : `<section class="card">
         <div class="cap">Renn-Setup</div>
         ${pds.map(d => {
-          const gp = wk.grid.findIndex(g => g.id === d.id) + 1, su = wk.setup[d.id] || { a: 0, s: 0 };
-          return `<div class="stsel"><div><b>P${gp} · ${esc(d.name)}</b> <span class="muted">🪽 ${AERO_N[su.a]} · 🔩 ${SUSP_N[su.s]}</span></div>
+          const gp = wk.grid.findIndex(g => g.id === d.id) + 1, su = raceSetupOf(d.id), b = bestRun(d.id);
+          return `<div class="stsel"><div><b>P${gp} · ${esc(d.name)}</b></div>
+            <div class="small muted" style="margin-top:6px">🪽 Abtrieb fürs Rennen</div>
+            <div class="seg">${[-1, 0, 1].map(v => `<button data-act="rset" data-id="${d.id}" data-k="a" data-v="${v}" class="${su.a === v ? 'on' : ''}">${AERO_N[v]}</button>`).join('')}</div>
+            <div class="small muted" style="margin-top:6px">🔩 Fahrwerk fürs Rennen</div>
+            <div class="seg">${[-1, 0, 1].map(v => `<button data-act="rset" data-id="${d.id}" data-k="s" data-v="${v}" class="${su.s === v ? 'on' : ''}">${SUSP_N[v]}</button>`).join('')}</div>
+            ${b && !b.noTime ? `<div class="small muted" style="margin-top:4px">Beste Quali-Runde: ${AERO_N[b.a]}/${SUSP_N[b.s]} · ${fmtLap(b.lap)}${b.a !== su.a || b.s !== su.s ? ' · <span class="neg">du fährst ein anderes Setup</span>' : ''}</div>` : ''}
             <div class="small muted" style="margin-top:6px">Startreifen</div>
             <div class="seg">${Object.keys(TYRE).map(t => `<button data-act="styre" data-id="${d.id}" data-t="${t}" class="${wk.startTyres[d.id] === t ? 'on' : ''}"><span class="tyre ${t}">${t}</span></button>`).join('')}</div></div>`;
         }).join('')}
@@ -3344,12 +3850,14 @@ const R_SCREENS = {
         </div>
       </div>
       <div class="trackwrap">
+        <canvas id="track3d" class="${use3D() ? '' : 'hidden'}"></canvas>
         <canvas id="trackCv"></canvas>
         <div id="tower" class="tower${ui.tower ? '' : ' hidden'}"></div>
         <div id="scBanner" class="scb hidden">SAFETY-CAR</div>
         <div id="lights" class="lights${race.lights ? '' : ' hidden'}"><div class="lamps">${'<i></i>'.repeat(5)}</div><b>LIGHTS OUT – LOS!</b></div>
         <div class="tools">
           <button data-act="towertoggle" title="Zeitenturm">📋</button>
+          <button data-act="view3d" id="v3dBtn" class="${use3D() ? 'on' : ''}" title="3D-Ansicht an/aus">🧊</button>
           <button data-act="cam" id="camBtn" title="Kamera">🎥</button>
           <button data-act="simend" title="Zu Ende simulieren">⏭</button>
         </div>
@@ -3610,9 +4118,9 @@ const HQ_TABS = {
     const rows = list.map(x => {
       const r = ratingOf(x), t = x.teamId ? team(x.teamId) : null, fee = feeOf(x), dem = demandOf(x);
       const role = isStaff(x) ? staffTitle(x) : x.ext ? (x.ext.tier > curTier() ? '⬆️ höhere Liga' : x.ext.tier < curTier() ? '⬇️ untere Liga' : '↔️ gleiche Stufe') : (x.role === 'race' ? fm(x, 'Stammfahrer', 'Stammfahrerin') : x.role === 'reserve' ? fm(x, 'Ersatzfahrer', 'Ersatzfahrerin') : fm(x, 'Fahrer', 'Fahrerin'));
-      const extra = isStaff(x) ? ' · ' + staffTrend(addStaffDev(x))[0] + ' <span class="stars">' + stars(x.pot - lvlOff() * 0.6, 52, 9) + '</span>' : ' · <span class="stars">' + stars(x.pot - lvlOff(), 72, 5) + '</span>' + (traitOf(x) ? ' · ' + TRAITS[traitOf(x)][0] : '');
+      const extra = isStaff(x) ? ' · ' + staffTrend(addStaffDev(x))[0] + ' <span class="stars">' + stars(x.pot - lvlOff() * 0.6, 52, 9) + '</span>' : ' · <span class="stars">' + stars(x.pot - lvlOff(), 72, 5) + '</span>' + (traitOf(x) ? ' · ' + TRAITS[traitOf(x)][0] + ' ' + fm(x, TRAITS[traitOf(x)][1], TRAITS[traitOf(x)][2]) : '');
       const refused = x.refused === rk;
-      return `<button class="mrow${refused ? ' refused' : ''}" data-act="deal" data-id="${x.id}">${face(x, 'sm')}<span class="rt ${rateCls(r)}">${r}</span><span class="mi"><b>${esc(x.name)}</b><small>${role} · ${x.age} J. · ${x.nat}${extra}</small><small>${x.ext ? `<i class="tdot" style="background:${x.ext.color}"></i>${esc(x.ext.team)} · ${esc(x.ext.lg)} (Stufe ${x.ext.tier})` : t ? `<i class="tdot" style="background:${t.color}"></i>${esc(t.name)} · bis S${x.contract}` : '<span class="pos">Vertragsfrei</span>'}${refused ? ' · <span class="neg">lehnt ab</span>' : ''}</small></span><span class="mr"><b>${fmtMoney(dem)}</b><small>pro Jahr</small><small>${fee ? 'Ablöse ' + fmtMoney(fee) : 'ablösefrei'}</small></span></button>`;
+      return `<button class="mrow${refused ? ' refused' : ''}" data-act="deal" data-id="${x.id}">${face(x, 'sm')}<span class="rt ${rateCls(r)}">${r}</span><span class="mi"><b>${esc(x.name)}</b><small>${role} · ${x.age} J. · ${x.nat}${extra}</small><small>${x.ext ? `<i class="tdot" style="background:${x.ext.color}"></i>${esc(x.ext.team)} · ${esc(x.ext.lg)} (Stufe ${x.ext.tier})` : t ? `<i class="tdot" style="background:${t.color}"></i>${esc(t.name)} · bis S${x.contract}` : '<span class="pos">Vertragsfrei</span>'}${refused ? ' · <span class="neg">lehnt ab</span>' : ''}${wantsToStay(x) ? ' · <span class="neg">🔒 will bleiben</span>' : ''}</small></span><span class="mr"><b>${fmtMoney(dem)}</b><small>pro Jahr</small><small>${fee ? 'Ablöse ' + fmtMoney(fee) : 'ablösefrei'}</small></span></button>`;
     }).join('');
     return `${offersCard()}<section class="card"><div class="seg">${Object.keys(kinds).map(k => `<button data-act="mkt" data-v="${k}" class="${ui.mkt === k ? 'on' : ''}">${kinds[k]}</button>`).join('')}</div>
       ${ui.mkt === 'staff' ? `<div class="seg" style="margin-top:6px">${[['', 'Alle'], ['td', '📐 Techn. Dir.'], ['pit', '🔧 Boxencrew'], ['scout', '🔭 Scout']].map(r => `<button data-act="mktrole" data-v="${r[0]}" class="${(ui.mktRole || '') === r[0] ? 'on' : ''}">${r[1]}</button>`).join('')}</div>` : ''}
@@ -3722,16 +4230,27 @@ function trackFitCard(tr) {
 const TRAITS = {
   rain: ['🌧️', 'Regenspezialist', 'Regenspezialistin', 'deutlich schneller auf nasser Strecke'],
   tyre: ['🛞', 'Reifenflüsterer', 'Reifenflüsterin', '10 % weniger Reifenverschleiß'],
-  attack: ['⚔️', 'Überholkünstler', 'Überholkünstlerin', 'kommt leichter an Gegnern vorbei'],
-  defend: ['🛡️', 'Abwehrspezialist', 'Abwehrspezialistin', 'ist schwer zu überholen'],
+  attack: ['⚔️', 'Angriffslustig', 'Angriffslustig', 'kommt deutlich leichter an Gegnern vorbei'],
+  defend: ['🛡️', 'Schwer zu überholen', 'Schwer zu überholen', 'Gegner kommen kaum vorbei'],
   start: ['🚀', 'Startrakete', 'Startrakete', 'erwischt oft einen Traumstart'],
-  quali: ['⏱️', 'Qualifying-Ass', 'Qualifying-Ass', 'findet auf einer Runde das letzte Zehntel'],
+  quali: ['⏱️', 'Qualifying-Ass', 'Qualifying-Ass', 'findet auf einer schnellen Runde das letzte Zehntel'],
+  calm: ['🧘', 'Nervenstark', 'Nervenstark', 'macht deutlich weniger Fahrfehler'],
+  hot: ['🔥', 'Heißsporn', 'Heißsporn', 'etwas schneller, aber dreht sich öfter'],
+  late: ['🎯', 'Spätbremser', 'Spätbremserin', 'gewinnt in Zweikämpfen oft die Bremszone'],
+  fuel: ['⛽', 'Spritsparer', 'Spritsparerin', 'verbraucht 6 % weniger Sprit'],
+  team: ['🤝', 'Teamplayer', 'Teamplayerin', 'nutzt den Windschatten des Teamkollegen besser'],
+  stamina: ['🏃', 'Ausdauernd', 'Ausdauernd', 'wird in der zweiten Rennhälfte schneller'],
+  cool: ['🧊', 'Kühler Kopf', 'Kühler Kopf', 'macht unter Druck kaum Fehler'],
+  wet0: ['☀️', 'Hitzefest', 'Hitzefest', 'Reifen leiden bei Hitze weniger'],
 };
+const TRAIT_KEYS = Object.keys(TRAITS);
 function traitOf(d) {
   if (!d || isStaff(d)) return null;
-  if (d.trait !== undefined) return d.trait;
-  const r = seedRng(d.id + '|trait');
-  return r() < 0.5 ? Object.keys(TRAITS)[Math.floor(r() * 6) % 6] : null;
+  if (d.trait) return d.trait;
+  const r0 = seedRng(d.id + '|trait');   // wer schon eine Fähigkeit hatte, behält genau diese
+  if (r0() < 0.5) return TRAIT_KEYS[Math.floor(r0() * 6) % 6];
+  const r = seedRng(d.id + '|trait2');
+  return TRAIT_KEYS[Math.floor(r() * TRAIT_KEYS.length) % TRAIT_KEYS.length];
 }
 const traitTag = d => { const t = traitOf(d); return t ? `<span class="trait" title="${TRAITS[t][3]}">${TRAITS[t][0]} ${fm(d, TRAITS[t][1], TRAITS[t][2])}</span>` : ''; };
 
@@ -3846,10 +4365,11 @@ function faceSVG(x) {
 const face = (x, cls) => `<span class="face${cls ? ' ' + cls : ''}">${faceSVG(x)}</span>`;
 
 /* ---------- Stimmung: steigt bei guten, fällt bei schlechten Ergebnissen ---------- */
-const moodOf = x => (x && x.mood != null ? x.mood : 60);
+// Ohne Vorgeschichte hat jede Person trotzdem ihre eigene Stimmung (fest aus der ID, 30–88)
+const moodOf = x => { if (!x) return 60; if (x.mood != null) return x.mood; const r = seedRng(x.id + '|mood'); return Math.round(30 + (r() * 0.5 + r() * 0.5) * 58); };
 const moodPenDrv = d => { const m = moodOf(d); return m < 35 ? (35 - m) * 0.006 : m > 82 ? -0.05 : 0; };   // s pro Runde
 const moodPenStaff = x => { const m = moodOf(x); return m < 35 ? (35 - m) * 0.12 : 0; };                  // Rating-Punkte
-function moodLabel(m) { return m >= 80 ? ['😄', 'Bestens gelaunt'] : m >= 60 ? ['🙂', 'Zufrieden'] : m >= 40 ? ['😐', 'Durchwachsen'] : m >= 22 ? ['😕', 'Unzufrieden'] : ['😠', 'Frustriert']; }
+function moodLabel(m) { return m >= 80 ? ['😄', 'Euphorisch'] : m >= 60 ? ['🙂', 'Zufrieden'] : m >= 40 ? ['😐', 'Neutral'] : m >= 22 ? ['😕', 'Unruhig'] : ['😠', 'Frustriert']; }
 function moodBar(x) {
   const m = Math.round(moodOf(x)), [ic, tx] = moodLabel(m), col = m >= 60 ? '#43a047' : m >= 40 ? '#fdd835' : m >= 22 ? '#fb8c00' : '#e53935';
   const eff = isStaff(x) ? (m < 35 ? ' · arbeitet schlechter' : '') : (m < 35 ? ' · fährt langsamer' : m > 82 ? ' · fliegt förmlich' : '');
@@ -3938,7 +4458,9 @@ SHEETS.deal = function () {
   const until = d.renew ? state.season + d.years : state.season + d.years - 1;
   const chTxt = ch > 0.75 ? 'sehr hoch' : ch > 0.55 ? 'gut' : ch > 0.35 ? 'mittel' : ch > 0.18 ? 'gering' : 'sehr gering';
   return sheetHead(d.renew ? '✍️ Vertragsverlängerung' : '🤝 Verhandlung') + `
-    <div class="pc-top"><span class="rt ${rateCls(r)}">${r}</span><div class="pinfo"><b>${esc(x.name)}</b><small>${sp ? STAFF_ROLES[x.role].name : 'Fahrer'} · ${x.age} J. · ${x.nat}</small><small>${t ? esc(t.name) + ' · Vertrag bis S' + x.contract + ' · ' + fmtMoney(x.salary) + '/Jahr' : 'Vertragsfrei'}</small></div></div>
+    <div class="pc-top">${face(x)}<span class="rt ${rateCls(r)}">${r}</span><div class="pinfo"><b>${esc(x.name)}</b><small>${sp ? STAFF_ROLES[x.role].name : 'Fahrer'} · ${x.age} J. · ${x.nat}</small><small>${t ? esc(t.name) + ' · Vertrag bis S' + x.contract + ' · ' + fmtMoney(x.salary) + '/Jahr' : 'Vertragsfrei'}</small></div></div>
+    ${!sp && traitTag(x) ? `<div class="small" style="margin:6px 0">${traitTag(x)} <span class="muted">· ${TRAITS[traitOf(x)][3]}</span></div>` : ''}
+    ${x.teamId ? `<div class="small muted" style="margin:2px 0 6px">Stimmung im Team: <b>${moodLabel(moodOf(x))[0]} ${moodLabel(moodOf(x))[1]}</b></div>` : ''}
     ${sp ? `<p class="muted small">${STAFF_ROLES[x.role].desc}<br><b>${staffEffect(x)}</b></p>` : `<div class="kv"><span>Tempo <b>${Math.round(x.pace)}</b></span><span>Konstanz <b>${Math.round(x.cons)}</b></span><span>Reifen <b>${Math.round(x.tyre)}</b></span><span>Potenzial <span class="stars">${stars(x.pot - lvlOff(), 72, 5)}</span></span></div>`}
     <div class="cap">Gehaltsangebot · Forderung ${fmtMoney(dem)}/Jahr</div>
     <div class="seg">${[0.9, 1, 1.15, 1.3].map(v => `<button data-act="dealratio" data-v="${v}" class="${d.ratio === v ? 'on' : ''}">${Math.round(v * 100)} %</button>`).join('')}</div>
@@ -3957,7 +4479,8 @@ SHEETS.deal = function () {
       <div class="chbar"><i style="width:${ch * 100}%"></i></div>
     </div>
     ${refused ? '<p class="neg small">Hat dein letztes Angebot abgelehnt – versuche es nach dem nächsten Rennen erneut.</p>' : ''}
-    <div class="sh-btns"><button class="btn" data-act="closesheet">Abbrechen</button><button class="btn primary" data-act="dealoffer" ${refused || up > state.money ? 'disabled' : ''}>✍️ Angebot abgeben</button></div>`;
+    ${!d.renew && wantsToStay(x) ? `<div class="status travel">🔒 ${esc(lastName(x.name))} ist bei ${esc(t ? t.name : '')} rundum glücklich und will nicht wechseln. Versuch es später wieder – die Stimmung kann kippen.</div>` : ''}
+    <div class="sh-btns"><button class="btn" data-act="closesheet">Abbrechen</button><button class="btn primary" data-act="dealoffer" ${refused || up > state.money || (!d.renew && wantsToStay(x)) ? 'disabled' : ''}>✍️ Angebot abgeben</button></div>`;
 };
 
 /* ---------- Navigation ---------- */
@@ -4080,9 +4603,15 @@ const ACT = {
   pdcancel() { const c = pcs()[ui.sheet.i]; c.plan = null; log('📻 Stopp abgesagt: ' + lastName(c.d.name), 'me'); closeSheet(); },
   closesheet() { closeSheet(); },
   towertoggle() { ui.tower = !ui.tower; resizeRace(); updateRaceUI(); },
+  view3d() {
+    ui.view3d = !use3D(); camReset();
+    if (raceView) { cancelAnimationFrame(raceView.raf); dispose3D(raceView); }
+    const st = race.paused; show('race'); race.paused = st;
+    toast(use3D() ? '🧊 3D-Ansicht' : '🗺️ 2D-Ansicht');
+  },
   towermode() { ui.towerMode = ui.towerMode === 'lead' ? 'int' : 'lead'; updateRaceUI(); },
-  follow(d) { ui.follow = ui.follow === +d.i ? -1 : +d.i; updateRaceUI(); },
-  cam() { const n = pcs().length; ui.follow = ui.follow + 1 >= n ? -1 : ui.follow + 1; updateRaceUI(); },
+  follow(d) { ui.follow = ui.follow === +d.i ? -1 : +d.i; camReset(true); updateRaceUI(); },
+  cam() { const n = pcs().length; ui.follow = ui.follow + 1 >= n ? -1 : ui.follow + 1; camReset(true); updateRaceUI(); },
   speed(d) { race.speedIdx = +d.v; race.paused = false; updateRaceUI(); },
   pause() { race.paused = !race.paused; updateRaceUI(); },
   simend() {
@@ -4153,6 +4682,7 @@ const ACT = {
   reset() { askConfirm('🗑️ Spielstand löschen?', 'Dein Spielstand wird <b>endgültig gelöscht</b>.', '🗑️ Löschen', () => { localStorage.removeItem(SAVE_KEY); state = null; show('start'); }); },
   weekend() { if (!state.weekend) ui.wkStep = null; startWeekend(); },
   styre(d) { state.weekend.startTyres[d.id] = d.t; save(); refreshWeekend(); },
+  rset(d) { raceSetupOf(d.id)[d.k] = +d.v; save(); refreshWeekend(); },
   swing(d) { state.weekend.wings[d.id] = +d.v; save(); refreshWeekend(); },
   startrace() { if (state.weekend && state.weekend.quali && !state.weekend.quali.done) finishQuali(); save(); initRace(); ui.follow = -1; show('race'); },
   qset(d) {
@@ -4161,14 +4691,25 @@ const ACT = {
     wk.setup[d.id][d.k] = +d.v; qSetChanged(d.id); save();
     if (qView) updateQualiScreen(); else refreshWeekend();
   },
-  qout(d) { if (!state.weekend || !qGo(d.id)) return; save(); if (qView) updateQualiScreen(); },
+  qout(d) {
+    if (!state.weekend) return;
+    const c = qCar(d.id);
+    if (c.st === 'out' || c.st === 'fly') { if (qAbort(d.id)) toast('↩️ ' + lastName(drv(d.id).name) + ' bricht ab und kommt rein'); }
+    else if (!qGo(d.id)) return;
+    save(); if (qView) updateQualiScreen();
+  },
   qspeed(d) { ui.qSpeed = +d.v; ui.qPause = false; if (qView) updateQualiScreen(); },
   qpause() { ui.qPause = !ui.qPause; if (qView) updateQualiScreen(); },
   qback() { ui.wkStep = 'info'; save(); show('weekend'); },
   qtogrid() { ui.wkStep = 'grid'; save(); show('weekend'); },
   qtower() { ui.qTower = ui.qTower === false; const t = $('#qTower'); if (t) t.classList.toggle('hidden', ui.qTower === false); setupQualiView(); },
-  qcamcycle() { const n = playerDrivers().length, f = ui.qFollow == null ? -1 : ui.qFollow; ui.qFollow = f + 1 >= n ? -1 : f + 1; if (qView) updateQualiScreen(); },
-  qfollow(d) { ui.qFollow = ui.qFollow === +d.i ? -1 : +d.i; if (qView) updateQualiScreen(); },
+  qcamcycle() { const n = playerDrivers().length, f = ui.qFollow == null ? -1 : ui.qFollow; ui.qFollow = f + 1 >= n ? -1 : f + 1; camReset(true); if (qView) updateQualiScreen(); },
+  qfollow(d) { ui.qFollow = ui.qFollow === +d.i ? -1 : +d.i; camReset(true); if (qView) updateQualiScreen(); },
+  camzoom(d) { camFree().zm *= +d.v; camClamp(); },
+  camreset() { camReset(); camBtns(); },
+  camrot() { const G = camFree(); G.rot = (G.rot || 0) + Math.PI / 4; G.chase = false; camBtns(); },
+  camtilt() { const G = camFree(), i = TILTS.indexOf(G.tilt || 0); G.tilt = TILTS[(i + 1) % TILTS.length]; camBtns(); },
+  camchase() { const G = camFree(); G.chase = !G.chase; camBtns(); },
   wkstep(d) { ui.wkStep = d.v; show('weekend'); },
   qend() {
     const wk = state.weekend; if (!wk || wk.quali.done) return;
@@ -4191,6 +4732,7 @@ const ACT = {
     const sal = round01(demandOf(x, d.renew) * d.ratio), fee = d.renew ? 0 : feeOf(x);
     const rep = d.renew ? null : replacedOf(x, d.target), sev = rep ? severance(rep) : 0;
     if (state.money < fee + sev) { toast('Nicht genug Budget'); return; }
+    if (!d.renew && wantsToStay(x)) { toast('🔒 ' + x.name + ' will nicht wechseln'); return; }
     const ch = chanceOf(x, d.ratio, d.years, d.renew);
     closeSheet();
     if (Math.random() > ch) {
@@ -4466,6 +5008,23 @@ function newSeason() {
     else if (Math.random() < 0.72) { p.contract = ns + randi(0, 2); p.salary = fairSalary(p); }
     else releasePerson(p);
   });
+  // Die Besten der Liga werden von höheren Ligen weggekauft – höchstens 3 pro Saison. Nachrücker kommen aus der Liga darunter.
+  const upNews = [], upTeams = new Set();
+  if (curTier() < 5) {
+    const best = state.drivers.filter(d => d.teamId && d.teamId !== state.teamId && d.role === 'race' && !d.loan).sort((a, b) => drvOvr(b) - drvOvr(a)).slice(0, 6);
+    const pr = [0.7, 0.6, 0.45, 0.35, 0.25, 0.2];
+    best.forEach((d, i) => {
+      if (upNews.length >= 3 || Math.random() >= pr[i]) return;
+      const ids = otherLeagues(curTier() + 1), lg = ids.length ? LEAGUES[pick(ids)] : null;
+      const fromId = d.teamId;
+      upNews.push('🌍 ' + d.name + ' (' + team(d.teamId).name + ') steigt auf' + (lg ? ' – neues Team in der ' + lg.name : '') + '.');
+      state.drivers = state.drivers.filter(x => x !== d);
+      upTeams.add(fromId);
+      const nf = mkFreeDriver(lvlOff()); nf.pace = Math.min(97, nf.pace + randi(1, 4)); nf.pot = Math.max(nf.pot, nf.pace); nf.salary = drvSalary(nf); state.drivers.push(nf);   // Nachrücker
+    });
+    upTeams.forEach(id => fillVacancies(id));   // Lücke sofort mit einem Nachrücker schließen
+    upNews.forEach(n => pushNews(n));
+  }
   if (switched) switchTeam(rv.take);   // erst nach der Vertragsrunde: das neue Team verlängert wie ein KI-Team
   // Alter, Entwicklung, Karriereende
   state.drivers.forEach(d => {
