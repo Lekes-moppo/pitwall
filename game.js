@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 41;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 42;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -1796,28 +1796,6 @@ function invTime(geo, tf) {   // Zeitanteil → Streckenanteil
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= tf) lo = m; else hi = m; }
   return (lo + (tf - T[lo]) / Math.max(1e-9, T[lo + 1] - T[lo])) / n;
 }
-function setupQualiView() {
-  const cv = $('#qCv'); if (!cv) { qView = null; return; }
-  if (qView && qView.raf) cancelAnimationFrame(qView.raf);
-  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
-  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-  const tr = curTrack(), geo = trackGeo(tr), fit = fitRect(geo, 0, 0, W, H, 16);
-  const Q = qInit();
-  qView = { cv, ctx: cv.getContext('2d'), dpr, W, H, geo, fit, gfx: buildTrackGfx(geo, fit, false), tr, last: performance.now(), uiT: 0, sig: '', bsig: '', wasDone: !!Q.done, saveT: 0 };
-  qUpdateUI(true);
-  qLoop();
-}
-function qLoop() {
-  const v = qView; if (!v || !v.cv.isConnected || !state.weekend) { qView = null; return; }
-  const now = performance.now(), rd = Math.min(0.1, (now - v.last) / 1000); v.last = now;
-  const Q = state.weekend.quali;
-  if (!Q.done && !ui.qPause) qTick(rd * SPEEDS[ui.qSpeed == null ? 1 : ui.qSpeed]);
-  drawQuali();
-  v.uiT += rd; v.saveT += rd;
-  if (v.uiT > 0.2) { v.uiT = 0; if (qUpdateUI()) return; }
-  if (v.saveT > 4) { v.saveT = 0; save(); }
-  v.raf = requestAnimationFrame(qLoop);
-}
 // Position eines Autos auf der Strecke (Anteil der Runde) – null = in der Box
 function qCarFrac(geo, c, t) {
   const e = t - c.t0;
@@ -1870,17 +1848,145 @@ function qBoxPoint(teamId, slot) {
   const dx = q2[0] - q[0], dy = q2[1] - q[1], l = Math.hypot(dx, dy) || 1, o = (slot - 0.5) * 5;
   return [q[0] + n[0] * 15 + dx / l * o, q[1] + n[1] * 15 + dy / l * o];
 }
-// Wohin schaut die Kamera? Auto-Modus: auf deinen Fahrer, der gerade fährt (am liebsten auf der schnellen Runde) – sonst über deiner Box.
-function qCamTarget() {
-  const v = qView, Q = state.weekend.quali, mode = ui.qCam || 'auto', own = playerDrivers().map(d => d.id);
-  if (mode === 'all') return { x: v.W / 2, y: v.H / 2, z: 1 };
-  const moving = id => ['out', 'fly', 'in'].includes(Q.cars[id].st);
-  let id = own.includes(mode) ? mode : null;
-  if (!id) { const on = own.filter(moving); id = on.find(i => Q.cars[i].st === 'fly') || on[0] || null; }
-  if (id && moving(id)) { const p = qCarPos(id, Q.cars[id], Q.t); return { x: p[0], y: p[1], z: 2.4, id }; }
-  const b = qBoxPoint(state.teamId, 0.5);
-  return { x: b[0], y: b[1] + 2, z: 3, box: true };
+/* ---------- Qualifying-Bildschirm: aufgebaut wie das Rennen ---------- */
+function qualiScreenHTML() {
+  const tr = curTrack(), wk = state.weekend, wet = wk.initWet;
+  const icon = wet > 0.6 ? '🌧️' : wet > 0.25 ? '🌦️' : wk.plan.length ? '☁️' : '☀️';
+  return `<div class="race qscreen">
+    <div class="rbar">
+      <button class="iconbtn qback" data-act="qback" aria-label="Zurück">‹</button>
+      <div class="lapc"><small class="trn">${esc(tr.name)}</small><b><span class="rl">Quali</span> <span id="qClockT"></span></b></div>
+      <div class="weather qwx" title="${esc(wetLabel(wet) + ' · ' + wk.forecast)}"><span class="wi">${icon}</span>${wk.plan.length ? '<small>Regen<br>erwartet</small>' : ''}</div>
+      <div class="spd"><button id="qPauseBtn" data-act="qpause">⏸</button>${SPEED_LABELS.map((l, i) => `<button data-act="qspeed" data-v="${i}">${l}</button>`).join('')}</div>
+    </div>
+    <div class="trackwrap">
+      <canvas id="qCv"></canvas>
+      <div id="qTower" class="tower${ui.qTower === false ? ' hidden' : ''}"></div>
+      <div class="tools">
+        <button data-act="qtower" title="Zeitenturm">📋</button>
+        <button data-act="qcamcycle" id="qCamBtn" title="Kamera">🎥</button>
+        <button data-act="qend" title="Rest der Session vorspulen">⏭</button>
+      </div>
+      <div id="qTicker" class="ticker"></div>
+    </div>
+    <div id="qCtrl" class="ctrl">${qCtrlHTML()}</div>
+  </div>`;
 }
+function qCtrlHTML() {
+  const seg = (d, k, names) => `<div class="seg qsu">${[-1, 0, 1].map(v => `<button data-act="qset" data-id="${d.id}" data-k="${k}" data-v="${v}">${names[v]}</button>`).join('')}</div>`;
+  return `<div class="dpanels">${playerDrivers().map((d, i) => `
+    <div class="dp" id="qcard${i}" style="--tc:${playerTeam().color}">
+      <div class="dp-h"><span class="dpos" id="qpos${i}">P–</span><span class="dname">${esc(lastName(d.name))}</span><button class="fo" data-act="qfollow" data-i="${i}" id="qfo${i}" title="Kamera folgt">🎥</button></div>
+      <div class="dp-g" id="qbest${i}"></div>
+      <div class="dp-sec" id="qsec${i}"></div>
+      <div class="qsul">🪽 Abtrieb</div>${seg(d, 'a', AERO_N)}
+      <div class="qsul">🔩 Fahrwerk</div>${seg(d, 's', SUSP_N)}
+      <div class="dp-b"><button data-act="qout" data-id="${d.id}" id="qgo${i}" class="qgo">🏁 Raus</button></div>
+      <div class="dp-st" id="qst${i}"></div>
+    </div>`).join('')}</div>
+    <div id="qDone" class="donebox hidden"></div>`;
+}
+function setupQualiView() {
+  const cv = $('#qCv'); if (!cv) { qView = null; return; }
+  if (qView && qView.raf) cancelAnimationFrame(qView.raf);
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const tw = ui.qTower === false ? 0 : Math.min(142, Math.round(W * 0.37));
+  const tr = curTrack(), geo = trackGeo(tr), fit = fitRect(geo, tw, 0, W - tw, H - 38, 12);
+  qInit();
+  qView = { cv, ctx: cv.getContext('2d'), dpr, W, H, tw, geo, fit, gfx: buildTrackGfx(geo, fit, false), tr, last: performance.now(), uiT: 1, saveT: 0, cam: null, log: [] };
+  const tk = $('#qTicker'); if (tk) tk.style.left = tw + 'px';
+  updateQualiScreen();
+  qLoop();
+}
+function qLoop() {
+  const v = qView; if (!v || !v.cv.isConnected || !state.weekend) { qView = null; return; }
+  const now = performance.now(), rd = Math.min(0.1, (now - v.last) / 1000); v.last = now;
+  const Q = state.weekend.quali;
+  if (!Q.done && !ui.qPause) { const n0 = qDoneLaps(); qTick(rd * SPEEDS[ui.qSpeed == null ? 1 : ui.qSpeed]); if (qDoneLaps() !== n0) qLogLaps(); }
+  drawQuali();
+  v.uiT += rd; v.saveT += rd;
+  if (v.uiT > 0.2) { v.uiT = 0; updateQualiScreen(); }
+  if (v.saveT > 4) { v.saveT = 0; save(); }
+  v.raf = requestAnimationFrame(qLoop);
+}
+const qDoneLaps = () => state.weekend.lineup.reduce((a, id) => a + state.weekend.quali.runs[id].length, 0);
+// kurze Meldungen im Ticker: neue Bestzeiten und die Runden deiner Fahrer
+function qLogLaps() {
+  const v = qView, Q = state.weekend.quali, board = qBoard(), mine = new Set(playerDrivers().map(d => d.id));
+  v.seen = v.seen || {};
+  state.weekend.lineup.forEach(id => {
+    const n = Q.runs[id].length; if ((v.seen[id] || 0) >= n) return; v.seen[id] = n;
+    const r = Q.runs[id][n - 1], pos = board.findIndex(x => x.id === id) + 1, d = drv(id), best = bestRun(id) === r;
+    if (mine.has(id)) v.log.push({ cls: 'me', text: '⏱️ ' + lastName(d.name) + ': ' + fmtLap(r.lap) + (best ? ' → P' + pos : ' (keine Verbesserung)') });
+    else if (pos === 1 && best) v.log.push({ cls: 'good', text: '🟣 Neue Bestzeit: ' + lastName(d.name) + ' ' + fmtLap(r.lap) });
+  });
+  if (v.log.length > 20) v.log.splice(0, v.log.length - 20);
+}
+function updateQualiScreen() {
+  const v = qView, wk = state.weekend; if (!v || !wk) return;
+  const Q = wk.quali, board = qBoard(), lead = board.length ? board[0].b.lap : 0, mine = new Set(playerDrivers().map(d => d.id));
+  const left = Math.max(0, Q_SESSION - Q.t);
+  const ck = $('#qClockT'); if (ck) ck.textContent = Q.done ? 'Ende' : fmtSec(left);
+  document.querySelectorAll('[data-act="qspeed"]').forEach(b => b.classList.toggle('on', +b.dataset.v === (ui.qSpeed == null ? 1 : ui.qSpeed) && !ui.qPause && !Q.done));
+  const pb = $('#qPauseBtn'); if (pb) { pb.textContent = ui.qPause ? '▶' : '⏸'; pb.classList.toggle('on', !!ui.qPause); }
+  const cb = $('#qCamBtn'); if (cb) cb.classList.toggle('on', ((ui.qFollow == null ? -1 : ui.qFollow)) >= 0);
+  // Zeitenturm: Bestzeiten, ohne Zeit hinten; ⏱ = gerade auf schneller Runde
+  const tw = $('#qTower');
+  if (tw && ui.qTower !== false) {
+    const noTime = wk.lineup.filter(id => !board.some(x => x.id === id));
+    const rows = board.map((x, i) => [x.id, i === 0 ? fmtLap(lead).slice(0, -2) : '+' + fmtNum(x.b.lap - lead, 3)]).concat(noTime.map(id => [id, '–']));
+    tw.innerHTML = `<div class="tw-h">Quali · Bestzeit</div>` + rows.map(([id, g], i) => {
+      const d = drv(id), c = Q.cars[id], st = c.st === 'fly' ? '⏱' : c.st === 'out' || c.st === 'in' ? '•' : '';
+      return `<div class="tw-r${mine.has(id) ? ' me' : ''}"><span class="p">${g === '–' ? '' : i + 1}</span><i style="background:${team(d.teamId).color}"></i><span class="n">${d.short}</span><span class="g">${g}</span><span class="sto">${st}</span></div>`;
+    }).join('');
+  }
+  // Ticker
+  const tk = $('#qTicker');
+  if (tk) { const msgs = v.log.slice(-2).reverse(); if (!msgs.length) msgs.push({ cls: '', text: Q.done ? '🏁 Qualifying beendet' : '🅿️ Schick deine Fahrer mit „🏁 Raus“ auf die Strecke' }); tk.innerHTML = msgs.map(m => `<div class="${m.cls}">${esc(m.text)}</div>`).join(''); }
+  // Fahrer-Panels
+  const secBest = [0, 1, 2].map(k => Math.min(1e9, ...wk.lineup.flatMap(id => Q.runs[id].map(r => r.sec[k]))));
+  playerDrivers().forEach((d, i) => {
+    const c = Q.cars[d.id], runs = Q.runs[d.id], pos = board.findIndex(x => x.id === d.id), su = wk.setup[d.id];
+    const set = (sel, txt) => { const el = $(sel); if (el && el.innerHTML !== txt) el.innerHTML = txt; };
+    set('#qpos' + i, pos >= 0 ? 'P' + (pos + 1) : 'P–');
+    const b = bestRun(d.id);
+    set('#qbest' + i, b && !b.noTime ? 'Beste ' + fmtLap(b.lap) + (pos > 0 ? ' · +' + fmtNum(b.lap - lead, 3) : ' · Spitze') + ' · ' + runs.length + ' Läufe' : 'Noch keine Zeit');
+    const pbk = [0, 1, 2].map(k => Math.min(1e9, ...runs.map(r => r.sec[k])));
+    let sec;
+    if (c.st === 'fly') { const n = qRevealed(d.id); sec = [0, 1, 2].map(k => k < n ? `<span class="sec sy">${fmtNum(c.run.sec[k], 1)}</span>` : `<span class="sec sx">S${k + 1}</span>`).join(''); }
+    else { const r = c.last || runs[runs.length - 1]; sec = [0, 1, 2].map(k => r ? `<span class="sec ${r.sec[k] <= secBest[k] + 1e-9 ? 'sp' : r.sec[k] <= pbk[k] + 1e-9 ? 'sg' : 'sy'}">${fmtNum(r.sec[k], 1)}</span>` : `<span class="sec sx">S${k + 1}</span>`).join(''); }
+    set('#qsec' + i, sec);
+    const canSet = !Q.done && (c.st === 'box' || c.st === 'chg');
+    document.querySelectorAll(`#qcard${i} [data-act="qset"]`).forEach(btn => { btn.classList.toggle('on', su[btn.dataset.k] === +btn.dataset.v); btn.disabled = !canSet; });
+    const go = $('#qgo' + i);
+    if (go) { const can = qCanGo(d.id), txt = Q.done ? '🏁 Fertig' : c.st === 'chg' ? '🔧 Umbau …' : c.st === 'box' ? (can ? '🏁 Raus' : '⏰ Keine Zeit') : '🚗 Unterwegs'; if (go.textContent !== txt) go.textContent = txt; go.disabled = !can; go.classList.toggle('armed', can); }
+    const st = $('#qst' + i); if (st) { const t = qStatusText(d.id); if (st.textContent !== t) st.textContent = t; }
+    const fo = $('#qfo' + i); if (fo) fo.classList.toggle('on', ui.qFollow === i);
+  });
+  // Ende der Session
+  const dn = $('#qDone');
+  if (dn) {
+    dn.classList.toggle('hidden', !Q.done);
+    if (Q.done && !dn.dataset.ok) {
+      dn.dataset.ok = '1';
+      const p = playerDrivers().map(d => wk.grid.findIndex(g => g.id === d.id) + 1).sort((a, b) => a - b);
+      dn.innerHTML = `<button class="btn primary big" data-act="qtogrid">🏁 Startplätze ${p.map(x => 'P' + x).join(' & ')} · Weiter zum Start ›</button>`;
+      save();
+    }
+  }
+}
+// Kamera wie im Rennen: Übersicht oder einem Fahrer folgen (steht er in der Box, schwebt sie über der Box)
+function qCamTarget() {
+  const v = qView, Q = state.weekend.quali, f = (ui.qFollow == null ? -1 : ui.qFollow), pds = playerDrivers();
+  const cx = v.tw + (v.W - v.tw) / 2, cy = (v.H - 38) / 2;
+  if (f < 0 || !pds[f]) return { x: cx, y: cy, z: 1, cx, cy };
+  const id = pds[f].id, c = Q.cars[id], p = qCarPos(id, c, Q.t);
+  if (p) return { x: p[0], y: p[1], z: 2.2, id, cx, cy };
+  const b = qBoxPoint(state.teamId, Math.max(0, lineup(state.teamId).findIndex(x => x.id === id)));
+  return { x: b[0], y: b[1], z: 3, cx, cy };
+}
+
 function drawQuali() {
   const v = qView, { ctx, dpr, W, H, geo, fit, gfx } = v, wk = state.weekend, Q = wk.quali, N = geo.pts.length;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
@@ -1891,7 +1997,7 @@ function drawQuali() {
   v.cam.x += (tg.x - v.cam.x) * k; v.cam.y += (tg.y - v.cam.y) * k; v.cam.z += (tg.z - v.cam.z) * 0.08;
   if (Math.hypot(tg.x - v.cam.x, tg.y - v.cam.y) < 3) v.camId = tg.id;
   if (!tg.id) v.camId = null;
-  ctx.translate(W / 2, H / 2); ctx.scale(v.cam.z, v.cam.z); ctx.translate(-v.cam.x, -v.cam.y);
+  ctx.translate(tg.cx, tg.cy); ctx.scale(v.cam.z, v.cam.z); ctx.translate(-v.cam.x, -v.cam.y);
   drawTrackBase(ctx, geo, fit, gfx, wk.initWet, false);
   // Boxen der Teams
   state.teams.forEach(t => {
@@ -1931,7 +2037,7 @@ function drawQuali() {
   const onTrack = mine.length + others.length;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.font = '700 11px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,.8)';
-  ctx.fillText(Q.done ? '🏁 Qualifying beendet' : Q.t >= Q_SESSION ? '🏁 Zielflagge – letzte Runden' : '🚗 ' + onTrack + ' Autos auf der Strecke', 8, H - 8);
+
 }
 function qStatusText(id) {
   const Q = state.weekend.quali, c = Q.cars[id], e = Q.t - c.t0;
@@ -2754,7 +2860,7 @@ function resizeRace() {
   const tower = $('#tower'); if (tower) tower.classList.toggle('hidden', !ui.tower);
   const tk = $('#ticker'); if (tk) tk.style.left = tw + 'px';
 }
-window.addEventListener('resize', () => { resizeRace(); if (ui.screen === 'hq' && ui.tab === 'home' && state) drawMini('miniCv', curTrack()); });
+window.addEventListener('resize', () => { resizeRace(); if (ui.screen === 'quali') setupQualiView(); if (ui.screen === 'hq' && ui.tab === 'home' && state) drawMini('miniCv', curTrack()); });
 
 function updateLights() {
   const el = $('#lights'); if (!el) return;
@@ -3130,6 +3236,7 @@ function hqHeader() {
 }
 
 const R_SCREENS = {
+  quali() { return qualiScreenHTML(); },
   start() {
     const has = !!load();
     return `<div class="start">
@@ -3886,6 +3993,7 @@ SHEETS.deal = function () {
 function show(screen) {
   if (ui.screen === 'race' && screen !== 'race') stopRace();
   if ((screen === 'hq' || screen === 'weekend') && state && state.round >= state.calendar.length) screen = 'season';
+  if (screen === 'weekend' && ui.wkStep === 'quali' && state && state.weekend) screen = 'quali';   // Qualifying läuft im eigenen Vollbild
   ui.screen = screen;
   $('#app').className = 'scr-' + screen;
   $('#app').innerHTML = R_SCREENS[screen]();
@@ -3893,6 +4001,7 @@ function show(screen) {
   const m = $('.hqmain'); if (m) m.scrollTop = 0;
   if (screen === 'hq' && ui.tab === 'home') drawMini('miniCv', curTrack());
   if (screen === 'race') setupRaceView();
+  if (screen === 'quali') setupQualiView();
   if (screen === 'weekend') setupWkView();
   if (ui.flash) { document.querySelectorAll('[data-flash="' + ui.flash + '"]').forEach(e => e.classList.add('flash')); ui.flash = null; }
 }
@@ -4061,11 +4170,16 @@ const ACT = {
     const wk = state.weekend; if (!wk || wk.quali.done) return;
     const c = qCar(d.id); if (c.st !== 'box' && c.st !== 'chg') return;
     wk.setup[d.id][d.k] = +d.v; qSetChanged(d.id); save();
-    if (qView) qUpdateUI(true); else refreshWeekend();
+    if (qView) updateQualiScreen(); else refreshWeekend();
   },
-  qout(d) { if (!state.weekend || !qGo(d.id)) return; save(); if (qView) qUpdateUI(true); },
-  qspeed(d) { ui.qSpeed = +d.v; ui.qPause = false; if (qView) qUpdateUI(); },
-  qpause() { ui.qPause = !ui.qPause; if (qView) qUpdateUI(); },
+  qout(d) { if (!state.weekend || !qGo(d.id)) return; save(); if (qView) updateQualiScreen(); },
+  qspeed(d) { ui.qSpeed = +d.v; ui.qPause = false; if (qView) updateQualiScreen(); },
+  qpause() { ui.qPause = !ui.qPause; if (qView) updateQualiScreen(); },
+  qback() { ui.wkStep = 'info'; save(); show('weekend'); },
+  qtogrid() { ui.wkStep = 'grid'; save(); show('weekend'); },
+  qtower() { ui.qTower = ui.qTower === false; const t = $('#qTower'); if (t) t.classList.toggle('hidden', ui.qTower === false); setupQualiView(); },
+  qcamcycle() { const n = playerDrivers().length, f = ui.qFollow == null ? -1 : ui.qFollow; ui.qFollow = f + 1 >= n ? -1 : f + 1; if (qView) updateQualiScreen(); },
+  qfollow(d) { ui.qFollow = ui.qFollow === +d.i ? -1 : +d.i; if (qView) updateQualiScreen(); },
   qcam(d) { ui.qCam = d.v; document.querySelectorAll('[data-act="qcam"]').forEach(b => b.classList.toggle('on', b.dataset.v === d.v)); },
   qall() { ui.qAll = !ui.qAll; if (qView) qUpdateUI(true); else refreshWeekend(); },
   wkstep(d) { if (ui.qAnim) return; ui.wkStep = d.v; show('weekend'); },
