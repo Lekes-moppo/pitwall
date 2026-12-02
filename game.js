@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 55;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 56;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -742,6 +742,11 @@ function uniqShorts(list) {
   });
 }
 // Die Farbe deines Teams gibt es in der ganzen Karriere nur einmal – Doppelungen werden umgefärbt
+// Farbwahl fürs eigene Team: nur Farben, die kein anderes Team der Liga hat (das ersetzte schwächste Team zählt nicht)
+// das Team, dessen Startplatz ein neu gegründetes Team übernimmt (dieselbe Wahl in Anzeige und Gründung)
+const weakestOf = P => P.teams.slice().sort((a, b) => ovr(b.car) - ovr(a.car) || String(a.id).localeCompare(String(b.id)))[P.teams.length - 1];
+const ownColors = (P, weakest) => PALETTE.filter(c => !P.teams.some(t => t !== weakest && t.color === c));
+function ensureOwnColor(P, weakest) { const free = ownColors(P, weakest); if (!free.includes(ui.ownColor)) ui.ownColor = free[0] || ui.ownColor; }
 function uniqueColors() {
   if (!state || !state.teams) return;
   const me = playerTeam(), used = new Set(me ? [me.color] : []);
@@ -897,6 +902,7 @@ function newGame(teamId, lgId) {
   initTeamsMgmt(); initPlayerMgmt(true);
   state.money = round01((23 - playerTeam().sponsor / (M * eco() * RF)) * eco() * M);
   for (let i = 0; i < 3; i++) state.scouting.reports.push(mkProspect('eu', staffR(teamId, 'scout')));
+  uniqueColors();   // jede Teamfarbe nur einmal in der Liga
   save();
 }
 
@@ -2008,7 +2014,10 @@ function updateQualiScreen() {
     set('#qbest' + i, b && !b.noTime ? 'Beste ' + fmtLap(b.lap) + (pos > 0 ? ' · +' + fmtNum(b.lap - lead, 3) : ' · Spitze') + ' · ' + runs.length + ' Läufe' : 'Noch keine Zeit');
     const pbk = [0, 1, 2].map(k => Math.min(1e9, ...runs.map(r => r.sec[k])));
     let sec;
-    if (c.st === 'fly') { const n = qRevealed(d.id); sec = [0, 1, 2].map(k => k < n ? `<span class="sec sy">${fmtNum(c.run.sec[k], 1)}</span>` : `<span class="sec sx">S${k + 1}</span>`).join(''); }
+    if (c.st === 'fly') {   // fertige Sektoren sofort einfärben: lila = schnellster aller, grün = eigene Bestzeit, gelb = langsamer
+      const n = qRevealed(d.id), lc = k => { const t = c.run.sec[k]; return t <= secBest[k] + 1e-9 ? 'sp' : t <= pbk[k] + 1e-9 ? 'sg' : 'sy'; };
+      sec = [0, 1, 2].map(k => k < n ? `<span class="sec ${lc(k)}">${fmtNum(c.run.sec[k], 1)}</span>` : `<span class="sec sx">S${k + 1}</span>`).join('');
+    }
     else { const r = c.last || runs[runs.length - 1]; sec = [0, 1, 2].map(k => r ? `<span class="sec ${r.sec[k] <= secBest[k] + 1e-9 ? 'sp' : r.sec[k] <= pbk[k] + 1e-9 ? 'sg' : 'sy'}">${fmtNum(r.sec[k], 1)}</span>` : `<span class="sec sx">S${k + 1}</span>`).join(''); }
     set('#qsec' + i, sec);
     set('#qruns' + i, runs.length ? runs.map((r, k) => [r, k]).reverse().map(([r, k]) => `<div class="${r === b ? 'best' : ''}">L${k + 1} ${AERO_N[r.a]}/${SUSP_N[r.s]} <b>${fmtLap(r.lap)}</b>${r === b ? ' ★' : ''}</div>`).join('') : '<div class="muted">Noch kein Lauf</div>');
@@ -2917,7 +2926,7 @@ function attachCamGestures(cv) {
     if (pts.size === 1) {
       moved += Math.abs(mx) + Math.abs(my);
       if (p.mouse && (p.btn === 2 || p.btn === 1 || e.shiftKey)) pan(G, mx, my);
-      else { G.rot = (G.rot || 0) + mx * 0.008; G.tilt = clamp((G.tilt || 0) - my * 0.006, 0, 1.0); G.chase = false; }
+      else { G.rot = (G.rot || 0) - mx * 0.008; G.tilt = clamp((G.tilt || 0) - my * 0.006, 0, 1.0); G.chase = false; }
     } else if (pts.size === 2) {
       const t = two();
       if (lastDist) {
@@ -2940,358 +2949,11 @@ function setupRaceView() {
   const cv = $('#trackCv');
   raceView = { cv, ctx: cv.getContext('2d'), geo: trackGeo(race.tr), raf: 0, lastT: performance.now(), uiT: 1, cam: null };
   if (!cv.dataset.cam) { cv.dataset.cam = '1'; attachCamGestures(cv); }
-  raceView.cv3 = $('#track3d');
-  if (use3D() && raceView.cv3) { const v = raceView; loadThree().then(() => { if (raceView === v && !v.r3) { try { build3D(v); } catch (e) { ui.view3d = false; v.cv3.classList.add('hidden'); } } }).catch(() => { ui.view3d = false; if (v.cv3) v.cv3.classList.add('hidden'); }); }
   resizeRace();
   buildCtrl();
   updateRaceUI();
   raceView.raf = requestAnimationFrame(frame);
 }
-/* =========================================================
-   3D-ANSICHT (three.js) – nur Darstellung, die Simulation bleibt gleich
-   ========================================================= */
-let THREE_LOADING = null;
-// nur EINMAL prüfen – jede Prüfung öffnet eine Grafik-Verbindung, und Browser erlauben nur etwa 16 gleichzeitig
-let HAS3D = null;
-const has3D = () => {
-  if (HAS3D !== null) return HAS3D;
-  try { const c = document.createElement('canvas'), gl = window.WebGLRenderingContext && (c.getContext('webgl') || c.getContext('experimental-webgl')); HAS3D = !!gl; const ext = gl && gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext(); } catch (e) { HAS3D = false; }
-  return HAS3D;
-};
-function loadThree() {
-  if (window.THREE) return Promise.resolve();
-  if (THREE_LOADING) return THREE_LOADING;
-  THREE_LOADING = new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'lib/three.min.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
-  return THREE_LOADING;
-}
-const use3D = () => ui.view3d !== false && has3D();
-const R3W = { track: 1.7, edge: 2.35, kerb: 0.55, pitOff: 5, pitW: 0.7, lat: 1.0 };   // Maße in Strecken-Einheiten
-// Innen-Normale in Strecken-Koordinaten
-function geoNormal(geo, i) {
-  const N = geo.pts.length, a = geo.pts[(i - 2 + N) % N], b = geo.pts[(i + 2) % N], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
-  return geo.cw ? [-dy / l, dx / l] : [dy / l, -dx / l];
-}
-// Band entlang einer Punktfolge (offA..offB = seitlicher Abstand zur Mittellinie), optional mit Farben je Abschnitt
-function ribbonGeo(pts, norms, offA, offB, y, colors, uvLen) {
-  const pos = [], col = [], uv = [], n = pts.length;
-  let dist = 0;
-  for (let k = 0; k < n - 1; k++) {
-    const seg = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]), v0 = dist / (uvLen || 1), v1 = (dist + seg) / (uvLen || 1); dist += seg;
-    if (uvLen) uv.push(0, v0, 1, v0, 0, v1, 1, v0, 1, v1, 0, v1);
-    const p = pts[k], q = pts[k + 1], np = norms[k], nq = norms[k + 1];
-    const a1 = [p[0] + np[0] * offA, p[1] + np[1] * offA], b1 = [p[0] + np[0] * offB, p[1] + np[1] * offB];
-    const a2 = [q[0] + nq[0] * offA, q[1] + nq[1] * offA], b2 = [q[0] + nq[0] * offB, q[1] + nq[1] * offB];
-    pos.push(a1[0], y, a1[1], b1[0], y, b1[1], a2[0], y, a2[1], b1[0], y, b1[1], b2[0], y, b2[1], a2[0], y, a2[1]);
-    if (colors) { const c = colors(k); for (let t = 0; t < 6; t++) col.push(c[0], c[1], c[2]); }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  if (colors) g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  if (uvLen) g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.computeVertexNormals();
-  return g;
-}
-// Viele Einzelteile zu EINER Geometrie mit Farben pro Ecke zusammenfügen – ein Zeichenbefehl statt vieler
-function mergeGeos(parts) {
-  const pos = [], nor = [], col = [];
-  parts.forEach(([g, c]) => {
-    const ng = g.index ? g.toNonIndexed() : g, p = ng.attributes.position.array, n = ng.attributes.normal ? ng.attributes.normal.array : null, cc = ng.attributes.color ? ng.attributes.color.array : null;
-    for (let i = 0; i < p.length; i++) { pos.push(p[i]); nor.push(n ? n[i] : (i % 3 === 1 ? 1 : 0)); }
-    if (cc) for (let i = 0; i < cc.length; i++) col.push(cc[i]);
-    else { const k = new THREE.Color(c); for (let i = 0; i < p.length / 3; i++) col.push(k.r, k.g, k.b); }
-  });
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  return out;
-}
-const VCOL_MAT = () => new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-// Autos als Punkte (runde Scheiben in Teamfarbe) – eigene Autos mit weißem Ring
-function mkCarMesh(color, big) {
-  const parts = [], r = big ? 0.5 : 0.42;
-  const disc = (rad, h, y, c) => { const g = new THREE.CylinderGeometry(rad, rad, h, 24); g.translate(0, y, 0); parts.push([g, c]); };
-  const sh = new THREE.CircleGeometry(r * 1.15, 20); sh.rotateX(-Math.PI / 2); sh.translate(0.08, 0.13, 0.08); parts.push([sh, 0x16181c]);   // Schatten
-  if (big) disc(r + 0.13, 0.2, 0.24, 0xffffff);          // weißer Ring
-  else disc(r + 0.06, 0.2, 0.24, 0x101114);              // dunkler Rand
-  disc(r, 0.24, 0.27, color);                            // Scheibe in Teamfarbe
-  const top = new THREE.CylinderGeometry(r * 0.55, r * 0.55, 0.02, 20); top.translate(0, 0.4, 0); parts.push([top, new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.35)]);   // heller Glanzpunkt
-  return new THREE.Mesh(mergeGeos(parts), VCOL_MAT());
-}
-// Kleine selbst gemalte Texturen (kein Bild-Download nötig)
-function canvasTex(w, h, draw, rx, ry) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx || 1, ry || 1); t.anisotropy = 4;
-  return t;
-}
-function noiseFill(g, w, h, base, cols, n, size) {
-  g.fillStyle = base; g.fillRect(0, 0, w, h);
-  for (let i = 0; i < n; i++) { g.fillStyle = cols[i % cols.length]; const s = size * (0.5 + Math.random()); g.fillRect(Math.random() * w, Math.random() * h, s, s); }
-}
-// Senkrechte Wand entlang einer Linie (Reifenstapel/Leitplanke), Farben je Abschnitt
-function wallGeo(pts, norms, off, h, colors) {
-  const pos = [], col = [];
-  for (let k = 0; k < pts.length - 1; k++) {
-    const p = pts[k], q = pts[k + 1], a = [p[0] + norms[k][0] * off, p[1] + norms[k][1] * off], b = [q[0] + norms[k + 1][0] * off, q[1] + norms[k + 1][1] * off];
-    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 4) continue;   // Sprünge (Lücken) auslassen
-    pos.push(a[0], 0, a[1], b[0], 0, b[1], a[0], h, a[1], b[0], 0, b[1], b[0], h, b[1], a[0], h, a[1]);
-    const c = colors(k); for (let t = 0; t < 6; t++) col.push(c[0], c[1], c[2]);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.computeVertexNormals();
-  return g;
-}
-// Ebenen-Höhen: klar getrennt, damit nichts flimmert
-const Y3 = { edge: 0.02, gravel: 0.035, pit: 0.05, asphalt: 0.06, line: 0.085, kerb: 0.09, start: 0.1 };
-function build3D(v) {
-  const geo = v.geo, N = geo.pts.length, th = geo.theme;
-  const dpr = window.devicePixelRatio || 1;
-  const renderer = new THREE.WebGLRenderer({ canvas: v.cv3, antialias: dpr < 2, powerPreference: 'low-power' });
-  renderer.setPixelRatio(Math.min(1.5, dpr));
-  // Geht die Verbindung zur Grafikkarte verloren: sofort 2D zeigen, 3D später neu aufbauen
-  if (!v.cv3.dataset.lostHook) {
-    v.cv3.dataset.lostHook = '1';
-    v.cv3.addEventListener('webglcontextlost', e => { e.preventDefault(); if (raceView && raceView.cv3 === v.cv3) { raceView.r3 = null; raceView.cv3.classList.add('hidden'); } });
-    v.cv3.addEventListener('webglcontextrestored', () => { if (raceView && raceView.cv3 === v.cv3 && use3D() && !raceView.r3) { try { build3D(raceView); raceView.cv3.classList.remove('hidden'); } catch (e) { /* bleibt 2D */ } } });
-  }
-  const rnd = seedRng(geo.seed + '|3d');
-  const scene = new THREE.Scene();
-  // Himmel mit Verlauf, Nebel in Horizontfarbe
-  const horizon = th === 'desert' ? '#e8d9b8' : '#cfe3f2', top = th === 'desert' ? '#6fa6d6' : '#4f8fd0';
-  scene.background = canvasTex(4, 256, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, top); gr.addColorStop(0.75, horizon); gr.addColorStop(1, horizon); g.fillStyle = gr; g.fillRect(0, 0, w, h); });
-  scene.background.wrapS = scene.background.wrapT = THREE.ClampToEdgeWrapping;
-  scene.fog = new THREE.Fog(horizon, 160, 420);
-  scene.add(new THREE.HemisphereLight(0xdff0ff, th === 'desert' ? 0x8a7350 : 0x40632f, 0.95));
-  const sun = new THREE.DirectionalLight(0xfff0d8, 0.85); sun.position.set(60, 90, 30); scene.add(sun);
-  const cx = geo.minX + geo.w / 2, cz = geo.minY + geo.h / 2;
-  // Boden: gemähter Rasen / Wüstensand / Stadt
-  const groundTex = th === 'desert'
-    ? canvasTex(256, 256, (g, w, h) => noiseFill(g, w, h, '#c9ab74', ['#bd9d64', '#d4b884', '#c2a26a'], 900, 4), 70, 70)
-    : th === 'city'
-      ? canvasTex(256, 256, (g, w, h) => { noiseFill(g, w, h, '#53794a', ['#4b7043', '#5b8350', '#476a40'], 700, 3); }, 70, 70)
-      : canvasTex(256, 256, (g, w, h) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#4f8a43' : '#47803d'; g.fillRect(0, i * h / 8, w, h / 8); } for (let i = 0; i < 1400; i++) { g.fillStyle = ['#3f7436', '#5a9a4c', '#44803a'][i % 3]; g.fillRect(Math.random() * w, Math.random() * h, 2, 2); } }, 45, 45);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ map: groundTex }));
-  ground.rotation.x = -Math.PI / 2; ground.position.set(cx, 0, cz); scene.add(ground);
-  // Strecke: dunkler Rand, Asphalt mit Körnung, weiße Begrenzungslinien
-  const pts = geo.pts.concat([geo.pts[0]]), norms = pts.map((_, k) => geoNormal(geo, k % N));
-  scene.add(new THREE.Mesh(ribbonGeo(pts, norms, -R3W.edge - 0.25, R3W.edge + 0.25, Y3.edge), new THREE.MeshLambertMaterial({ color: 0x3a3d44 })));
-  const asphaltTex = canvasTex(128, 128, (g, w, h) => noiseFill(g, w, h, '#5a5f69', ['#50555e', '#666b75', '#4b5059', '#6d727c'], 2600, 2));
-  const asphalt = new THREE.MeshLambertMaterial({ map: asphaltTex, color: 0xffffff });
-  scene.add(new THREE.Mesh(ribbonGeo(pts, norms, -R3W.track, R3W.track, Y3.asphalt, null, 3), asphalt));
-  const lineMat = new THREE.MeshLambertMaterial({ color: 0xf2f2f2 });
-  scene.add(new THREE.Mesh(ribbonGeo(pts, norms, -R3W.track + 0.05, -R3W.track + 0.2, Y3.line), lineMat));
-  scene.add(new THREE.Mesh(ribbonGeo(pts, norms, R3W.track - 0.2, R3W.track - 0.05, Y3.line), lineMat));
-  // Randsteine rot/weiß + Kiesbett außen in den Kurven
-  const kerbCol = k => (k % 2 ? [0.86, 0.13, 0.13] : [0.96, 0.96, 0.96]);
-  let run = []; const kerbParts = [], gravelParts = [];
-  const flush = () => {
-    if (run.length > 1) {
-      const p2 = run.map(i => geo.pts[i % N]), n2 = run.map(i => geoNormal(geo, i % N));
-      [[-R3W.edge, -R3W.track], [R3W.track, R3W.edge]].forEach(([a, b]) => kerbParts.push([ribbonGeo(p2, n2, a, b, Y3.kerb, kerbCol), 0xffffff]));
-      [[-R3W.edge - 2.6, -R3W.edge - 0.25], [R3W.edge + 0.25, R3W.edge + 2.6]].forEach(([a, b]) => gravelParts.push([ribbonGeo(p2, n2, a, b, Y3.gravel), 0xd8c49a]));
-    }
-    run = [];
-  };
-  for (let k = 0; k <= N; k++) { if (geo.kerb[k % N]) run.push(k); else flush(); }
-  flush();
-  if (kerbParts.length) scene.add(new THREE.Mesh(mergeGeos(kerbParts), VCOL_MAT()));
-  if (gravelParts.length) scene.add(new THREE.Mesh(mergeGeos(gravelParts), VCOL_MAT()));
-  // Start/Ziel: Schachbrett
-  const chk = canvasTex(64, 16, (g, w, h) => { for (let x = 0; x < 8; x++) for (let y = 0; y < 2; y++) { g.fillStyle = (x + y) % 2 ? '#111' : '#fff'; g.fillRect(x * 8, y * 8, 8, 8); } });
-  scene.add(new THREE.Mesh(ribbonGeo([geo.pts[0], geoPoint(geo, 0.004)], [geoNormal(geo, 0), geoNormal(geo, 0)], -R3W.track, R3W.track, Y3.start, null, 100), new THREE.MeshLambertMaterial({ map: chk })));
-  // Boxengasse
-  const k0 = Math.round(-PIT_IN / TRACK_L * N), k1 = Math.round(PIT_OUT / TRACK_L * N), pp = [], pn = [], pitIdx = new Set();
-  for (let k = k0; k <= k1; k++) {
-    const i = mod(k, N), m = k / N * TRACK_L, nn = geoNormal(geo, i), o = R3W.pitOff * clamp(Math.min((m + PIT_IN) / 60, (PIT_OUT - m) / 60), 0, 1);
-    pp.push([geo.pts[i][0] + nn[0] * o, geo.pts[i][1] + nn[1] * o]); pn.push(nn); pitIdx.add(i);
-  }
-  scene.add(new THREE.Mesh(ribbonGeo(pp, pn, -R3W.pitW, R3W.pitW, Y3.pit, null, 3), new THREE.MeshLambertMaterial({ map: asphaltTex, color: 0xcfd3da })));
-  // Begrenzung: rot-weiße Reifenstapel/Leitplanken entlang der Strecke (innen an der Boxengasse offen)
-  const barrierCol = k => (Math.floor(k / 2) % 2 ? [0.82, 0.16, 0.16] : [0.93, 0.93, 0.93]);
-  const wallIdx = [...Array(N + 1).keys()], startGap = Math.round(N * 0.05), outerIdx = wallIdx.filter(k => k > startGap && k < N - startGap);   // an Start/Ziel steht die Tribüne
-  scene.add(new THREE.Mesh(wallGeo(outerIdx.map(k => geo.pts[k % N]), outerIdx.map(k => geoNormal(geo, k % N)), -(R3W.edge + 3.2), 0.45, barrierCol), VCOL_MAT()));
-  const innerRun = wallIdx.filter(k => !pitIdx.has(k % N) && !pitIdx.has((k + 3) % N) && !pitIdx.has((k - 3 + N) % N));
-  const segs = []; let cur = [];
-  innerRun.forEach((k, j) => { if (j && k !== innerRun[j - 1] + 1) { segs.push(cur); cur = []; } cur.push(k); }); segs.push(cur);
-  segs.filter(sg => sg.length > 2).forEach(sg => scene.add(new THREE.Mesh(wallGeo(sg.map(k => geo.pts[k % N]), sg.map(k => geoNormal(geo, k % N)), R3W.edge + 3.2, 0.45, barrierCol), VCOL_MAT())));
-  // Boxen: offene Garagen (Boden, Rück- und Seitenwände, Dach, Team-Schild), Haltefelder auf der Gasse, Boxenmauer
-  const garParts = [];
-  const part = (w, h, d, lx, ly, lz, ang, ox, oz, col) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(lx, ly, lz); g.rotateY(ang); g.translate(ox, 0, oz); garParts.push([g, col]); };
-  state.teams.forEach(t => {
-    const i = Math.floor(mod(boxPos(t.id), TRACK_L) / TRACK_L * N) % N, nn = geoNormal(geo, i), p = geo.pts[i], ang = -Math.atan2(nn[1], nn[0]);
-    const tc = new THREE.Color(t.color), mine = t.id === state.teamId;
-    const gx = p[0] + nn[0] * (R3W.pitOff + 1.75), gz = p[1] + nn[1] * (R3W.pitOff + 1.75);   // lokale x-Achse zeigt von der Gasse weg
-    part(2.0, 0.06, 1.8, 0, 0.03, 0, ang, gx, gz, 0x2a2d33);            // Boden
-    part(0.12, 1.35, 1.8, 0.95, 0.675, 0, ang, gx, gz, 0xe4e6ea);       // Rückwand
-    part(0.03, 0.7, 1.3, 0.88, 0.75, 0, ang, gx, gz, tc);               // Team-Wand innen
-    part(2.0, 1.35, 0.1, 0, 0.675, 0.88, ang, gx, gz, 0xd2d5da);        // Seitenwände
-    part(2.0, 1.35, 0.1, 0, 0.675, -0.88, ang, gx, gz, 0xd2d5da);
-    part(2.15, 0.14, 1.95, 0, 1.42, 0, ang, gx, gz, 0xbfc3ca);          // Dach
-    part(0.12, 0.34, 1.95, -1.02, 1.22, 0, ang, gx, gz, tc);            // Team-Schild über der Einfahrt
-    part(0.5, 0.5, 0.35, 0.55, 0.25, 0.55, ang, gx, gz, mine ? 0x444b55 : 0x3a3f47);   // Werkzeugwagen
-    part(0.5, 0.35, 0.35, 0.55, 0.18, -0.55, ang, gx, gz, 0x111318);    // Reifenstapel
-    // Haltefeld auf der Boxengasse in Teamfarbe mit weißem Rand
-    const bx = p[0] + nn[0] * R3W.pitOff, bz = p[1] + nn[1] * R3W.pitOff;
-    part(1.25, 0.012, 1.8, 0, Y3.pit + 0.012, 0, ang, bx, bz, 0xf0f0f0);
-    part(1.05, 0.014, 1.6, 0, Y3.pit + 0.016, 0, ang, bx, bz, tc.clone().multiplyScalar(0.8));
-  });
-  // Boxengebäude dahinter (eine lange Front mit Glasband)
-  const pbIdx = [];
-  for (let k = k0; k <= k1; k++) { const m = k / N * TRACK_L; if (m > -PIT_IN + 70 && m < PIT_OUT - 70) pbIdx.push(mod(k, N)); }
-  if (pbIdx.length > 2) {
-    const ptsB = pbIdx.map(i => geo.pts[i]), nB = pbIdx.map(i => geoNormal(geo, i));
-    const off = R3W.pitOff + 2.75 + 0.9;
-    for (let k = 0; k < ptsB.length - 1; k += 2) {
-      const a = ptsB[k], b = ptsB[Math.min(k + 2, ptsB.length - 1)], na = nB[k], len = Math.hypot(b[0] - a[0], b[1] - a[1]) + 0.05, ang = -Math.atan2(na[1], na[0]);
-      const mx = (a[0] + b[0]) / 2 + na[0] * off, mz = (a[1] + b[1]) / 2 + na[1] * off;
-      part(1.8, 2.6, len, 0, 1.3, 0, ang, mx, mz, 0xd9dce1);
-      part(1.82, 0.5, len, 0, 2.05, 0, ang, mx, mz, 0x2f4f6c);
-    }
-  }
-  scene.add(new THREE.Mesh(mergeGeos(garParts), VCOL_MAT()));
-  // Boxenmauer zwischen Strecke und Gasse + weiße Linie am Rand der Gasse
-  const pwIdx = [];
-  for (let k = k0; k <= k1; k++) { const m = k / N * TRACK_L; if (m > -PIT_IN + 55 && m < PIT_OUT - 55) pwIdx.push(mod(k, N)); }
-  if (pwIdx.length > 2) {
-    scene.add(new THREE.Mesh(wallGeo(pwIdx.map(i => geo.pts[i]), pwIdx.map(i => geoNormal(geo, i)), R3W.pitOff - R3W.pitW - 0.35, 0.55, k => [0.82, 0.83, 0.86]), VCOL_MAT()));
-    scene.add(new THREE.Mesh(ribbonGeo(pwIdx.map(i => geo.pts[i]), pwIdx.map(i => geoNormal(geo, i)), R3W.pitOff - R3W.pitW, R3W.pitOff - R3W.pitW + 0.08, Y3.pit + 0.02), new THREE.MeshLambertMaterial({ color: 0xf2f2f2 })));
-  }
-  // Umgebung
-  const trees = [], palms = [], bldParts = [], lakeParts = [], shoreParts = [], sandParts = [], standParts = [];
-  const BLD = [0xd9d4c7, 0xbfc6cf, 0xc9a98a, 0x9aa7b3, 0xe3dccd, 0xa89f94];
-  decorItems(geo).forEach(it => {
-    if (it.t === 'lake') {
-      const g = new THREE.CircleGeometry(it.r, 28); g.rotateX(-Math.PI / 2); g.scale(1, 1, it.e); g.rotateY(-it.rot); g.translate(it.x, 0.03, it.y); lakeParts.push([g, 0x2f78ad]);
-      const s = new THREE.CircleGeometry(it.r + 0.7, 28); s.rotateX(-Math.PI / 2); s.scale(1, 1, (it.r * it.e + 0.7) / (it.r + 0.7)); s.rotateY(-it.rot); s.translate(it.x, 0.015, it.y); shoreParts.push([s, 0xd9c79c]);
-    } else if (it.t === 'sand') { const g = new THREE.CircleGeometry(it.r, 20); g.rotateX(-Math.PI / 2); g.scale(1, 1, 0.55); g.translate(it.x, 0.02, it.y); sandParts.push([g, 0xd8bd88]); }
-    else if (it.t === 'bld') {
-      const w = it.r * 1.6, d = w * it.h + 0.6, h = 1.4 + it.r * it.h * 2.4, c = BLD[Math.floor(rnd() * BLD.length)];
-      const g = new THREE.BoxGeometry(w, h, d); g.translate(it.x, h / 2, it.y); bldParts.push([g, c]);
-      const r = new THREE.BoxGeometry(w + 0.2, 0.18, d + 0.2); r.translate(it.x, h + 0.09, it.y); bldParts.push([r, 0x5b4d45]);
-      for (let f = 0; f < Math.floor(h / 1.1); f++) { const win = new THREE.BoxGeometry(w + 0.02, 0.22, d + 0.02); win.translate(it.x, 0.75 + f * 1.1, it.y); bldParts.push([win, 0x3c5670]); }
-    } else if (it.t === 'tree') trees.push(it);
-    else if (it.t === 'palm') palms.push(it);
-    else if (it.t === 'stand') {
-      // Tribüne: Stufen mit buntem Publikum und Dach
-      const ang = -Math.atan2(it.uy, it.ux), bx = it.x + it.ux * it.len / 2, bz = it.y + it.uy * it.len / 2, nx = -it.uy, nz = it.ux;
-      for (let st = 0; st < 4; st++) {
-        const g = new THREE.BoxGeometry(it.len, 0.45 + st * 0.45, 0.6); g.rotateY(ang); g.translate(bx + nx * (st * 0.6 - 0.9), (0.45 + st * 0.45) / 2, bz + nz * (st * 0.6 - 0.9)); standParts.push([g, 0x9aa1ab]);
-        for (let p = 0; p < it.len * 3; p++) { const fan = new THREE.BoxGeometry(0.22, 0.25, 0.22), along = (p / (it.len * 3) - 0.5) * it.len * 0.95; fan.translate(bx + it.ux * along + nx * (st * 0.6 - 0.9), 0.45 + st * 0.45 + 0.12, bz + it.uy * along + nz * (st * 0.6 - 0.9)); standParts.push([fan, ['#e53935', '#fdd835', '#1e88e5', '#ffffff', '#43a047', '#fb8c00'][Math.floor(rnd() * 6)]]); }
-      }
-      const roof = new THREE.BoxGeometry(it.len + 0.4, 0.12, 2.8); roof.rotateY(ang); roof.translate(bx + nx * 0.1, 2.9, bz + nz * 0.1); standParts.push([roof, 0xeeeeee]);
-    }
-  });
-  [[lakeParts, 0], [shoreParts, 0], [sandParts, 0], [bldParts, 0], [standParts, 0]].forEach(([l]) => { if (l.length) scene.add(new THREE.Mesh(mergeGeos(l), VCOL_MAT())); });
-  // Bäume in verschiedenen Grüntönen
-  const inst = (list, geom, mat, sy, yOff, colors) => {
-    if (!list.length) return;
-    const im = new THREE.InstancedMesh(geom, mat, list.length), M = new THREE.Matrix4(), C = new THREE.Color();
-    list.forEach((it, k) => { const s = it.r * 0.75; M.makeScale(s, s * sy, s); M.setPosition(it.x, yOff * s * sy, it.y); im.setMatrixAt(k, M); if (colors) { C.set(colors[Math.floor(rnd() * colors.length)]); im.setColorAt(k, C); } });
-    scene.add(im);
-  };
-  inst(trees, new THREE.ConeGeometry(1, 2.4, 8), new THREE.MeshLambertMaterial({ color: 0xffffff }), 1, 1.45, ['#2d6a34', '#3b7d3a', '#255c2d', '#4a8a3c', '#2f7040']);
-  inst(trees, new THREE.CylinderGeometry(0.16, 0.22, 1.0, 6), new THREE.MeshLambertMaterial({ color: 0x6b4a2b }), 1, 0.5);
-  inst(palms, new THREE.SphereGeometry(1, 9, 6), new THREE.MeshLambertMaterial({ color: 0xffffff }), 0.5, 4.4, ['#3f8045', '#4e9150', '#367a3d']);
-  inst(palms, new THREE.CylinderGeometry(0.11, 0.16, 2.2, 6), new THREE.MeshLambertMaterial({ color: 0x8a6a3e }), 1, 1.1);
-  // Autos
-  const cars = new Map();
-  race.cars.forEach(c => { const m = mkCarMesh(c.team.color, c.isP); scene.add(m); cars.set(c, m); });
-  const sc = mkCarMesh('#ffb300', false); sc.visible = false; scene.add(sc);
-  scene.traverse(o => { if (o.isMesh && o.material) o.material.side = THREE.DoubleSide; });
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.3, 900);
-  const portrait = v.cv3.clientHeight > v.cv3.clientWidth - (v.tw || 0);
-  let perim = 0; for (let k = 0; k < N; k++) { const a = geo.pts[k], b = geo.pts[(k + 1) % N]; perim += Math.hypot(b[0] - a[0], b[1] - a[1]); }
-  v.r3 = { renderer, scene, camera, cars, sc, asphalt, uPerM: perim / TRACK_L, center: [cx, cz], size: Math.max(geo.w, geo.h), tgt: null, rot0: portrait && geo.w > geo.h * 1.1 ? Math.PI / 2 : 0 };
-  resize3D(v);
-}
-function resize3D(v) {
-  if (!v.r3) return;
-  const W = v.cv3.clientWidth, H = v.cv3.clientHeight;
-  v.r3.renderer.setSize(W, H, false); v.r3.camera.aspect = W / Math.max(1, H);
-  // Bildmitte in den freien Bereich rechts vom Zeitenturm schieben
-  const tw = v.tw || 0; if (tw) v.r3.camera.setViewOffset(W, H, -tw / 2, 0, W, H); else v.r3.camera.clearViewOffset();
-  v.r3.camera.updateProjectionMatrix();
-}
-function dispose3D(v) { if (v && v.r3) { const r = v.r3.renderer; v.r3 = null; try { r.dispose(); r.forceContextLoss(); } catch (e) { /* egal */ } } }
-// Position eines Autos in Strecken-Koordinaten (inkl. seitlicher Lage und Boxengasse)
-function carPose3D(c, extra) {
-  const geo = raceView.geo, L = race.L, N = geo.pts.length, d = c.dist + (c.visOff || 0) + (extra || 0), f = mod(d, L) / L;
-  const p = geoPoint(geo, f), q = geoPoint(geo, f + 0.0015), nn = geoNormal(geo, Math.floor(f * N) % N);
-  let off = c.pit ? 0 : -(c.lat || 0) * R3W.lat;
-  if (c.pit) { const rel = relPos(d); off = R3W.pitOff * clamp(Math.min((rel + PIT_IN) / 60, (PIT_OUT - rel) / 60), 0, 1); }
-  return { x: p[0] + nn[0] * off, z: p[1] + nn[1] * off, a: Math.atan2(q[1] - p[1], q[0] - p[0]) };
-}
-function render3D() {
-  const v = raceView, R3 = v.r3, R = race, { camera } = R3, G = camFree();
-  R3.asphalt.color.set(mixColor('#ffffff', '#7d93b5', clamp(R.wet, 0, 1)));
-  const fc = ui.follow >= 0 ? pcs()[ui.follow] : null;
-  // Nur fürs Bild: berührt ein Auto seinen Vordermann in derselben Spur, wird es weich ein Stück zurückgesetzt
-  const carLenM = 1.05 / R3.uPerM, carW = 0.85;   // Durchmesser eines Punkts im Bild + kleiner Abstand
-  const list = R.cars.filter(c => !c.dnf && !c.pit).map(c => ({ c, s: mod(c.dist + (c.visOff || 0), R.L), lat: -(c.lat || 0) * R3W.lat })).sort((a, b) => b.s - a.s);
-  for (let i = 1; i < list.length; i++) {
-    const b = list[i];
-    for (let j = i - 1; j >= 0 && list[j].s - b.s < carLenM * 1.2; j--) {
-      const a = list[j];
-      if (Math.abs(a.lat - b.lat) < carW && a.s - b.s < carLenM) b.s = a.s - carLenM;
-    }
-  }
-  const want = new Map(list.map(x => [x.c, x.s - mod(x.c.dist + (x.c.visOff || 0), R.L)]));
-  for (const [c, m] of R3.cars) {
-    const tgt = want.get(c) || 0;
-    c._sep = (c._sep || 0) + (tgt - (c._sep || 0)) * 0.25;
-    if (Math.abs(c._sep) < 0.01) c._sep = 0;
-    const ps = carPose3D(c, c._sep); m.position.set(ps.x, 0, ps.z); m.rotation.y = -ps.a; m.visible = !c.dnf || c.isP;
-  }
-  if (R.sc.active) { let lead = null; for (const c of R.cars) if (running(c) && !c.pit && (!lead || c.dist > lead.dist)) lead = c; if (lead) { const ps = carPose3D(Object.assign({}, lead, { dist: lead.dist + 80, lat: 0, visOff: 0 })); R3.sc.position.set(ps.x, 0, ps.z); R3.sc.rotation.y = -ps.a; R3.sc.visible = true; } } else R3.sc.visible = false;
-  // Kamera: Übersicht oder Fahrer folgen · 1 Finger kreist/kippt, 2 Finger verschieben/zoomen
-  let tx, tz, dist;
-  if (fc && running(fc)) { const ps = carPose3D(fc); tx = ps.x; tz = ps.z; dist = 16 / G.zm; }
-  else {
-    // ganze Strecke in den freien Bereich einpassen (breite Strecken im Hochformat um 90° gedreht – wie in 2D)
-    const geo = v.geo, visW = Math.max(60, v.cv3.clientWidth - v.tw), visH = Math.max(60, v.cv3.clientHeight - 38);
-    const ex = R3.rot0 ? geo.h : geo.w, ey = R3.rot0 ? geo.w : geo.h, t2 = 2 * Math.tan(camera.fov * Math.PI / 360);
-    tx = R3.center[0]; tz = R3.center[1]; dist = Math.max(ex * visH / visW, ey) / t2 * 1.12 / G.zm;
-  }
-  tx += G.dx; tz += G.dy;
-  if (!R3.tgt) R3.tgt = { x: tx, z: tz }; else { R3.tgt.x += (tx - R3.tgt.x) * 0.25; R3.tgt.z += (tz - R3.tgt.z) * 0.25; }
-  const polar = 0.06 + (G.tilt || 0) * 1.2, az = (G.rot || 0) + R3.rot0;
-  camera.position.set(R3.tgt.x + Math.sin(polar) * Math.sin(az) * dist, Math.cos(polar) * dist, R3.tgt.z + Math.sin(polar) * Math.cos(az) * dist);
-  camera.up.set(-Math.sin(az), 0, -Math.cos(az)).normalize().lerp(new THREE.Vector3(0, 1, 0), polar > 0.25 ? 1 : polar / 0.25);
-  camera.lookAt(R3.tgt.x, 0, R3.tgt.z);
-  const near = clamp(dist * 0.03, 0.25, 6), far = dist * 4 + 420;
-  if (Math.abs(camera.near - near) > 0.01 || Math.abs(camera.far - far) > 1) { camera.near = near; camera.far = far; camera.updateProjectionMatrix(); }
-  // Pixel pro Strecken-Einheit am Zielpunkt – fürs Verschieben mit den Fingern
-  const H = v.cv3.clientHeight || 300;
-  Object.assign(CAMV, { z: H / (2 * dist * Math.tan(camera.fov * Math.PI / 360)), hw: v.cv3.clientWidth / 2, hh: H / 2, follow: !!(fc && running(fc)), rot0: R3.rot0 });
-  R3.renderer.render(R3.scene, camera);
-}
-// Namen über den Autos (aufrecht, auf der 2D-Ebene darüber)
-function draw3DLabels() {
-  const v = raceView, { ctx, dpr, W, H } = v, R3 = v.r3, cam = R3.camera, labels = [];
-  const zoomed = CAMV.z > 6;
-  let pIdx = 0;
-  for (const [c, m] of R3.cars) {
-    if (!running(c) && !c.isP) continue;
-    if (!c.isP && !zoomed) continue;
-    const p = new THREE.Vector3(m.position.x, 1.1, m.position.z).project(cam);
-    if (p.z > 1) continue;
-    const sx = (p.x + 1) / 2 * W, sy = (1 - p.y) / 2 * (v.cv3.clientHeight || H);
-    if (sx < v.tw + 4 || sx > W - 40 || sy < 0 || sy > H) continue;
-    if (!c.isP && labels.some(q => Math.abs(q[0] - sx) < 24 && Math.abs(q[1] - sy) < 11)) continue;
-    labels.push([sx, sy]);
-    ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.font = '700 ' + (c.isP ? 11 : 9) + 'px system-ui, sans-serif'; ctx.textAlign = 'center';
-    const yy = sy - (c.isP ? (pIdx++ === 0 ? 8 : 20) : 6);
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.strokeText(c.d.short, sx, yy);
-    ctx.fillStyle = c.isP ? '#fff' : '#cfd3db'; ctx.fillText(c.d.short, sx, yy);
-    ctx.restore();
-  }
-}
-
 function drawRain(ctx, dpr, W, H, R) {
   // Regen: Tropfen je nach Stärke, Strecke dunkler
   const rainNow = rainAt(R.plan || [], Math.max(0, leaderLap()));
@@ -3309,7 +2971,7 @@ function drawRain(ctx, dpr, W, H, R) {
   }
 }
 function stopRace() {
-  if (raceView) { cancelAnimationFrame(raceView.raf); dispose3D(raceView); }
+  if (raceView) cancelAnimationFrame(raceView.raf);
   raceView = null;
   closeSheet(true);
 }
@@ -3324,7 +2986,6 @@ function resizeRace() {
   raceView.gfx = buildTrackGfx(geo, raceView.fit, true);
   const tower = $('#tower'); if (tower) tower.classList.toggle('hidden', !ui.tower);
   const tk = $('#ticker'); if (tk) tk.style.left = tw + 'px';
-  resize3D(raceView);   // nach der Turmbreite – die 3D-Bildmitte hängt davon ab
 }
 window.addEventListener('resize', () => { resizeRace(); if (ui.screen === 'quali') setupQualiView(); if (ui.screen === 'hq' && ui.tab === 'home' && state) drawMini('miniCv', curTrack()); });
 
@@ -3375,7 +3036,6 @@ function drawRace() {
   const v = raceView, { ctx, dpr, W, H, fit, gfx, geo } = v, R = race, N = geo.pts.length;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  if (v.r3 && use3D()) { render3D(); draw3DLabels(); drawRain(ctx, dpr, W, H, R); return; }
 
   // Kamera (Fahrer verfolgen)
   let z = 1;
@@ -3735,7 +3395,7 @@ const R_SCREENS = {
   teams() {
     const P = ui.preview; if (!P) return R_SCREENS.leagues();
     const lg = LEAGUES[P.id], off = TIER_OFF[lg.tier], ec = TIER_ECO[lg.tier];
-    const sorted = P.teams.slice().sort((a, b) => ovr(b.car) - ovr(a.car)), weakest = sorted[sorted.length - 1];
+    const sorted = P.teams.slice().sort((a, b) => ovr(b.car) - ovr(a.car)), weakest = weakestOf(P);
     const mkName = id => { if (P.makers && P.makers[id]) return P.makers[id].name; return MAKERS[id] || id; };
     return `<header class="plainhead"><button class="iconbtn" data-act="newgame">‹</button><h1>${esc(lg.name)}</h1></header>
     <main class="list">
@@ -3752,11 +3412,11 @@ const R_SCREENS = {
           <div class="tc-bot">${esc(ds)}${rs ? '<br>Ersatz: ' + esc(rs.name) + ' (' + rs.age + ')' : ''}</div>
         </button>`;
       }).join('')}
-      ${lg.tier === 1 ? `<div class="teamcard owncard" style="--tc:${ui.ownColor}">
+      ${lg.tier === 1 ? (ensureOwnColor(P, weakest), '') : ''}${lg.tier === 1 ? `<div class="teamcard owncard" style="--tc:${ui.ownColor}">
         <div class="tc-top"><b>➕ Eigenes Team gründen</b><span class="diff Schwer">Schwer</span></div>
         <p class="muted small">Du übernimmst den Startplatz von <b>${esc(weakest.name)}</b> und startest als Neuling: keine Altlasten und kein Kredit – aber kaum Ruf, einfache Anlagen und noch kein Jugendzentrum.</p>
         <input id="ownName" class="inp" maxlength="24" placeholder="Name deines Rennstalls" autocomplete="off">
-        <div class="swatches">${PALETTE.map(c => `<button class="sw${c === ui.ownColor ? ' on' : ''}" data-act="owncolor" data-v="${c}" style="background:${c}" aria-label="Farbe"></button>`).join('')}</div>
+        <div class="swatches">${ownColors(P, weakest).map(c => `<button class="sw${c === ui.ownColor ? ' on' : ''}" data-act="owncolor" data-v="${c}" style="background:${c}" aria-label="Farbe"></button>`).join('')}</div>
         <button class="btn primary wide" data-act="owncreate">🏁 Team gründen</button>
       </div>` : ''}
     </main>`;
@@ -3850,14 +3510,12 @@ const R_SCREENS = {
         </div>
       </div>
       <div class="trackwrap">
-        <canvas id="track3d" class="${use3D() ? '' : 'hidden'}"></canvas>
         <canvas id="trackCv"></canvas>
         <div id="tower" class="tower${ui.tower ? '' : ' hidden'}"></div>
         <div id="scBanner" class="scb hidden">SAFETY-CAR</div>
         <div id="lights" class="lights${race.lights ? '' : ' hidden'}"><div class="lamps">${'<i></i>'.repeat(5)}</div><b>LIGHTS OUT – LOS!</b></div>
         <div class="tools">
           <button data-act="towertoggle" title="Zeitenturm">📋</button>
-          <button data-act="view3d" id="v3dBtn" class="${use3D() ? 'on' : ''}" title="3D-Ansicht an/aus">🧊</button>
           <button data-act="cam" id="camBtn" title="Kamera">🎥</button>
           <button data-act="simend" title="Zu Ende simulieren">⏭</button>
         </div>
@@ -4603,12 +4261,7 @@ const ACT = {
   pdcancel() { const c = pcs()[ui.sheet.i]; c.plan = null; log('📻 Stopp abgesagt: ' + lastName(c.d.name), 'me'); closeSheet(); },
   closesheet() { closeSheet(); },
   towertoggle() { ui.tower = !ui.tower; resizeRace(); updateRaceUI(); },
-  view3d() {
-    ui.view3d = !use3D(); camReset();
-    if (raceView) { cancelAnimationFrame(raceView.raf); dispose3D(raceView); }
-    const st = race.paused; show('race'); race.paused = st;
-    toast(use3D() ? '🧊 3D-Ansicht' : '🗺️ 2D-Ansicht');
-  },
+
   towermode() { ui.towerMode = ui.towerMode === 'lead' ? 'int' : 'lead'; updateRaceUI(); },
   follow(d) { ui.follow = ui.follow === +d.i ? -1 : +d.i; camReset(true); updateRaceUI(); },
   cam() { const n = pcs().length; ui.follow = ui.follow + 1 >= n ? -1 : ui.follow + 1; camReset(true); updateRaceUI(); },
@@ -4655,7 +4308,8 @@ const ACT = {
   owncreate() {
     const P = ui.preview; if (!P) return;
     const nm = (($('#ownName') || {}).value || '').trim().slice(0, 24) || 'Mein Rennstall';
-    const w = P.teams.slice().sort((a, b) => ovr(a.car) - ovr(b.car))[0], oldId = w.id;
+    const w = weakestOf(P), oldId = w.id;
+    if (!ownColors(P, w).includes(ui.ownColor)) ensureOwnColor(P, w);
     P.drivers.forEach(d => { if (d.teamId === oldId) d.teamId = 'own'; });
     Object.assign(w, { id: 'own', name: nm, color: ui.ownColor, sponsor: round01(w.sponsor * 0.95), start: { sup: w.start.sup, rep: 22, debt: 0, leg: null, fac: [1, 1, 1, 0] } });
     newGame('own', P.id); ui.tab = 'home'; show('hq'); toast('🏁 ' + nm + ' ist gegründet – willkommen in der ' + LEAGUES[state.league.id].name + '!');
