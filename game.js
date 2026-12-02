@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 56;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 57;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -2398,6 +2398,9 @@ function penalize(c, big) {
   c.penPend = (c.penPend || 0) + sec;
   log('🚩 ' + sec + ' s Strafe: ' + lastName(c.d.name), c.isP ? 'bad' : '');
 }
+// Pro Team darf immer nur EIN Fahrer verletzt sein (sonst fehlt ein Cockpit, der Ersatz kann nur eins fahren)
+const teamHurt = (tid, exceptId, minLeft) => state.drivers.some(d => d.teamId === tid && d.id !== exceptId && d.injured > (minLeft || 0));
+const canInjure = c => !teamHurt(c.team.id, c.d.id, 1) && !race.cars.some(o => o !== c && o.team.id === c.team.id && o.injury > 0);
 function contact(a, b, failed) {
   const R = race;
   let risk = 0.006 + (a.style === 'agg' ? 0.025 : 0) + (b.style === 'def' ? 0.015 : 0) + (b.style === 'agg' ? 0.01 : 0) + (failed ? 0.004 : 0) + (b.block ? 0.012 : 0);
@@ -2406,7 +2409,7 @@ function contact(a, b, failed) {
   const victim = Math.random() < 0.5 ? a : b;
   if (Math.random() < 0.06) {
     log('💥 Crash: ' + lastName(a.d.name) + ' / ' + lastName(b.d.name), a.isP || b.isP ? 'bad' : '');
-    victim.crashed = true; victim.injury = Math.random() < 0.15 ? randi(1, 2) : 0;
+    victim.crashed = true; victim.injury = Math.random() < 0.08 && canInjure(victim) ? randi(1, 2) : 0;
     retire(victim, 'Kollision');
     penalize(Math.random() < 0.75 ? a : b, true);
     neutralize(0.6, 0.15);
@@ -2581,7 +2584,7 @@ function lapEvents(c) {
     if (Math.random() < pErr) {
       const crashP = (dry && w > 0.3 ? 0.3 : 0.1) + worn * 0.5;
       if (Math.random() < crashP) {
-        c.crashed = true; c.injury = Math.random() < 0.2 ? randi(1, 2) : 0;
+        c.crashed = true; c.injury = Math.random() < 0.1 && canInjure(c) ? randi(1, 2) : 0;
         retire(c, 'Unfall');
         neutralize(0.45, 0.15);
         return;
@@ -2689,18 +2692,18 @@ function classify() {
   return fin.concat(out);
 }
 
-// Seltene, unvorhergesehene Ereignisse (im Schnitt etwa 2 pro Saison)
+// Seltene, unvorhergesehene Ereignisse (im Schnitt gut 1 pro Saison)
 function randomEvent(notes) {
   if (window.__PITWALL_TEST) return;   // automatische Tests: keine Zufallsereignisse (Rennabsagen würden die Testabläufe stören)
-  if (Math.random() >= 0.11) return;
+  if (Math.random() >= 0.07) return;
   const pT = playerTeam(), nxt = state.calendar[state.round + 1], last = state.round + 1 >= state.calendar.length - 1;
-  const myRace = raceSeats(state.teamId).filter(d => !d.injured);
+  const myRace = teamHurt(state.teamId, null) ? [] : raceSeats(state.teamId).filter(d => !d.injured);
   const EV = [
     [12, () => nxt && !last && !nxt.cancel, () => {
       const why = pick(['Unwetterwarnung – Sturm und Überschwemmungen', 'ein Erdbeben in der Region', 'Waldbrände in der Nähe der Strecke', 'eine Hitzewelle mit Stromausfällen', 'Streit um die Streckenlizenz']);
       nxt.cancel = why; return '⛈️ Das nächste Rennen in ' + TRACKS[nxt.track].name + ' wird abgesagt: ' + why + '.'; }],
-    [22, () => myRace.length > 0 && reserveOf(state.teamId), () => { const d = pick(myRace); d.injured = 1; return '🤒 ' + d.name + ' ist krank und fällt fürs nächste Rennen aus – der Ersatz springt ein.'; }],
-    [8, () => myRace.length > 0 && reserveOf(state.teamId), () => { const d = pick(myRace); d.injured = 2; return '🚑 ' + d.name + ' hat sich beim Training verletzt und fehlt zwei Rennen.'; }],
+    [10, () => myRace.length > 0 && reserveOf(state.teamId), () => { const d = pick(myRace); d.injured = 1; return '🤒 ' + d.name + ' ist krank und fällt fürs nächste Rennen aus – der Ersatz springt ein.'; }],
+    [4, () => myRace.length > 0 && reserveOf(state.teamId), () => { const d = pick(myRace); d.injured = 2; return '🚑 ' + d.name + ' hat sich beim Training verletzt und fehlt zwei Rennen.'; }],
     [8, () => state.sponsors.length > 1, () => { const sp = pick(state.sponsors); state.sponsors = state.sponsors.filter(x => x !== sp); refreshSpOffers(); return '📉 Sponsor ' + sp.name + ' ist pleite – die Zahlungen fallen weg. Such dir im Büro Ersatz.'; }],
     [12, () => true, () => {
       if (state.projects.length) { const pr = pick(state.projects), w = randi(2, 3); pr.done += w; return '🔥 Brand in der Fabrik! ' + pr.name + ' verzögert sich um ' + w + ' Wochen.'; }
