@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 57;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 58;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -133,7 +133,7 @@ const AREAS = {
 const STATS = { pace: 'Tempo', cons: 'Konstanz', tyre: 'Reifenmanagement' };
 
 function trackType(tr) {
-  if (tr.ovt < 0.7) return 'Stadtkurs · Überholen schwer';
+  if (tr.ovt < 0.7) return 'Stadtkurs';
   if (tr.wP >= 0.45) return 'Power-Strecke';
   if (tr.wA >= 0.42) return 'Abtriebs-Strecke';
   return 'Ausgewogen';
@@ -146,9 +146,9 @@ const TIER_COL = ['', '#8d6e63', '#26a69a', '#5c6bc0', '#ab47bc', '#fdd835'];
 const PALETTE = ['#e53935', '#1e88e5', '#b0bec5', '#fb8c00', '#2e9d4f', '#8e24aa', '#00acc1', '#fdd835', '#ec407a', '#8d6e63', '#5c6bc0', '#26a69a'];
 const MAKER_POOL = [['brennwerk', 'Brennwerk Motoren'], ['torque', 'Torque Dynamics'], ['hayashi', 'Hayashi Engines'], ['vulcano', 'Vulcano Motori'], ['apex', 'Apex Power'], ['nordstern', 'Nordstern Antriebe']];
 const LOCAL_NAMES = {
-  de: { nats: ['DE', 'DE', 'DE', 'AT', 'CH'], first: ['Lukas', 'Jonas', 'Felix', 'Leon', 'Paul', 'Finn', 'Max', 'Tim', 'Niklas', 'Moritz', 'Jannik', 'Tobias'], firstF: ['Lena', 'Anna', 'Laura', 'Lea', 'Sophie', 'Marie', 'Hannah', 'Julia', 'Clara', 'Emma', 'Mia', 'Jana'], last: ['Müller', 'Schmidt', 'Becker', 'Wagner', 'Hoffmann', 'Krüger', 'Neumann', 'Schröder', 'Zimmermann', 'Hartmann', 'Lange', 'Vogel'] },
-  uk: { nats: ['GB', 'GB', 'GB', 'IE'], first: ['Oliver', 'Harry', 'George', 'Jack', 'Charlie', 'Thomas', 'James', 'Alfie', 'Callum', 'Ewan', 'Rhys', 'Connor'], firstF: ['Olivia', 'Amelia', 'Isla', 'Emily', 'Grace', 'Ellie', 'Freya', 'Chloe', 'Megan', 'Aoife', 'Niamh', 'Erin'], last: ['Smith', 'Taylor', 'Davies', 'Evans', 'Wilson', 'Thomson', 'Walsh', 'Hughes', 'Wright', 'Clarke', 'Fraser', 'Murray'] },
-  it: { nats: ['IT', 'IT', 'IT', 'SM', 'CH'], first: ['Lorenzo', 'Matteo', 'Alessandro', 'Francesco', 'Leonardo', 'Riccardo', 'Tommaso', 'Gabriele', 'Andrea', 'Davide', 'Simone', 'Pietro'], firstF: ['Giulia', 'Sofia', 'Aurora', 'Alice', 'Ginevra', 'Chiara', 'Martina', 'Giorgia', 'Sara', 'Francesca', 'Elena', 'Bianca'], last: ['Rossi', 'Russo', 'Esposito', 'Bianchi', 'Romano', 'Colombo', 'Ricci', 'Marino', 'Greco', 'Bruno', 'Gallo', 'Conti'] },
+  de: { nats: ['DE', 'DE', 'DE', 'AT', 'CH'], first: ['Lukas', 'Jonas', 'Felix', 'Leon', 'Paul', 'Finn', 'Max', 'Tim', 'Niklas', 'Moritz', 'Jannik', 'Tobias'], firstF: ['Lena', 'Anna', 'Laura', 'Lea', 'Sophie', 'Marie', 'Hannah', 'Julia', 'Clara', 'Emma', 'Mia', 'Jana'], last: ['Müller', 'Schmidt', 'Becker', 'Wagner', 'Hoffmann', 'Krüger', 'Neumann', 'Schröder', 'Zimmermann', 'Hartmann', 'Lange', 'Vogel', 'Brandt', 'Seidel', 'Kuhn', 'Engel', 'Pohl', 'Franke', 'Lorenz', 'Haas', 'Winter', 'Sommer', 'Albrecht', 'Busch', 'Dietrich', 'Graf', 'Huber', 'Jäger', 'Kessler', 'Lindner', 'Maier', 'Nowak', 'Otto', 'Roth', 'Stein', 'Ulrich', 'Voigt', 'Wolff', 'Ziegler', 'Baumann'] },
+  uk: { nats: ['GB', 'GB', 'GB', 'IE'], first: ['Oliver', 'Harry', 'George', 'Jack', 'Charlie', 'Thomas', 'James', 'Alfie', 'Callum', 'Ewan', 'Rhys', 'Connor'], firstF: ['Olivia', 'Amelia', 'Isla', 'Emily', 'Grace', 'Ellie', 'Freya', 'Chloe', 'Megan', 'Aoife', 'Niamh', 'Erin'], last: ['Smith', 'Taylor', 'Davies', 'Evans', 'Wilson', 'Thomson', 'Walsh', 'Hughes', 'Wright', 'Clarke', 'Fraser', 'Murray', 'Bennett', 'Carter', 'Doyle', 'Ellis', 'Fletcher', 'Gallagher', 'Harper', 'Irving', 'Jenkins', 'Kerr', 'Lawson', 'Mitchell', 'Nolan', 'Osborne', 'Parker', 'Quinn', 'Reid', 'Shaw', 'Turner', 'Underwood', 'Vaughan', 'Ward', 'Young', 'Barnes', 'Collins', 'Dunn', 'Foster', 'Grant'] },
+  it: { nats: ['IT', 'IT', 'IT', 'SM', 'CH'], first: ['Lorenzo', 'Matteo', 'Alessandro', 'Francesco', 'Leonardo', 'Riccardo', 'Tommaso', 'Gabriele', 'Andrea', 'Davide', 'Simone', 'Pietro'], firstF: ['Giulia', 'Sofia', 'Aurora', 'Alice', 'Ginevra', 'Chiara', 'Martina', 'Giorgia', 'Sara', 'Francesca', 'Elena', 'Bianca'], last: ['Rossi', 'Russo', 'Esposito', 'Bianchi', 'Romano', 'Colombo', 'Ricci', 'Marino', 'Greco', 'Bruno', 'Gallo', 'Conti', 'De Luca', 'Mancini', 'Costa', 'Giordano', 'Rizzo', 'Lombardi', 'Moretti', 'Barbieri', 'Fontana', 'Santoro', 'Mariani', 'Rinaldi', 'Caruso', 'Ferrara', 'Galli', 'Martini', 'Leone', 'Longo', 'Gentile', 'Martinelli', 'Vitale', 'Serra', 'Coppola', 'De Santis', 'Fabbri', 'Villa', 'Ferri', 'Testa'] },
 };
 const TRACK_POOL = {
   de: [['Rheinauen-Ring', 'Deutschland'], ['Schwarzwald-Kurs', 'Deutschland'], ['Elbufer-Circuit', 'Deutschland'], ['Harzring', 'Deutschland'], ['Ostsee-Kurs', 'Deutschland'], ['Allgäu-Ring', 'Deutschland'], ['Spreewald-Kurs', 'Deutschland'], ['Moselschleife', 'Deutschland'], ['Teutoburger Ring', 'Deutschland'], ['Bodensee-Kurs', 'Deutschland']],
@@ -239,8 +239,19 @@ const POOL_IDX = {};
     if (!amp || !String(tr.id).startsWith('p') || worldT.has(String(i))) return;   // Weltliga-Strecken bleiben unverändert
     const r = seedRng(tr.id + '|chaos'), fl = 1 + amp * (r() * 1.4 - 0.45), fa = 1 + amp * (r() * 1.8 - 0.45);
     tr.laps = Math.max(10, Math.round(tr.laps * fl)); tr.abr = Math.round(tr.abr * fa * 100) / 100;
+    tr.ovtF = Math.round((0.7 + r() * 0.65) * 100) / 100;   // auf manchen Strecken überholt man leichter als auf anderen
+  });
+  TRACKS.forEach(tr => {
+    tr.laps = Math.max(9, Math.round(tr.laps * 0.9));        // alle Rennen 10 % kürzer
+    const r = seedRng(tr.id + '|sc');
+    tr.scr = Math.round((tr.ovt < 0.7 ? 1.45 : 1) * (0.65 + r() * 0.8) * 100) / 100;   // Safety-Car-Risiko (Stadtkurse höher)
   });
 })();
+const ovtEff = tr => tr.ovt * (tr.ovtF || 1);
+const ovtLabel = tr => { const o = ovtEff(tr); return o < 0.68 ? 'sehr schwer' : o < 0.9 ? 'schwer' : o < 1.08 ? 'mittel' : o < 1.24 ? 'leicht' : 'sehr leicht'; };
+// geschätzte Wahrscheinlichkeit für mindestens eine Safety-Car-Phase (gemessen in vielen Testrennen)
+const SC_K = 0.24;
+const scChance = tr => clamp(Math.round((1 - Math.exp(-SC_K * (tr.scr || 1) * tr.laps / 18 * (1 + 1.2 * tr.rain))) * 100), 3, 85);
 const leaguesOfTier = t => LEAGUE_ORDER.map(id => LEAGUES[id]).filter(l => l.tier === t);
 const calendarFor = id => LEAGUES[id].tracks.map(i => ({ track: i, result: null, winner: null }));
 const shuffle = a => a.map(v => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map(x => x[1]);
@@ -498,26 +509,26 @@ const RF = 10 / RACES;
 const BASE_SP = 0.6;     // Anteil des Budgets, den der Hauptsponsor fest zahlt
 const TV_SH = 0.15;      // TV-Gelder: für alle Teams einer Liga gleich (Anteil am Ø-Budget)
 const PRIZE_PT = 0.2;    // Preisgeld pro WM-Punkt (Mio., Weltliga, vor Umrechnung)
-// Platzierungsgeld für Fahrer außerhalb der Punkte (P11 am meisten, Letzter am wenigsten) – damit sich auch Plätze im Mittelfeld auszahlen
-const placeMoney = (pos, n) => pos > POINTS.length && pos <= n ? (0.3 + 0.02 * (n + 1 - pos)) * M * eco() * RF : 0;
+// Platzierungsgeld für jeden Platz (P1 am meisten, Letzter am wenigsten) – die Punkteprämie kommt noch dazu
+const placeMoney = (pos, n) => pos >= 1 && pos <= n ? (0.3 + 0.025 * (n + 1 - pos)) * M * eco() * RF : 0;   // jeder Platz gestaffelt, Punkteprämie kommt dazu
 const tvMoney = () => round01(state.teams.reduce((a, t) => a + t.sponsor, 0) / state.teams.length * TV_SH);   // Beträge pro Rennen so, dass eine Saison finanziell gleich bleibt
 const REGIONS = {
   eu: { name: 'Europa', nats: ['DE', 'FR', 'IT', 'ES', 'NL', 'GB', 'DK', 'SE', 'PL', 'AT', 'BE', 'CH', 'FI', 'NO'],
     first: ['Lukas', 'Felix', 'Jonas', 'Matteo', 'Luca', 'Hugo', 'Louis', 'Emil', 'Oskar', 'Nils', 'Tom', 'Jan', 'Marco', 'Pierre', 'Leon', 'Finn', 'Mats', 'Elia', 'Nico', 'Anton'],
     firstF: ['Lena', 'Emma', 'Clara', 'Sofia', 'Léa', 'Chloé', 'Ingrid', 'Astrid', 'Maja', 'Zoe', 'Elena', 'Nina', 'Julia', 'Amélie', 'Saga', 'Freja', 'Marta', 'Ida'],
-    last: ['Becker', 'Hoffmann', 'Rossi', 'Moreau', 'Laurent', 'Nielsen', 'Berg', 'Kowalski', 'Novák', 'Fischer', 'Romano', 'Dubois', 'Larsen', 'Weber', 'Kraus', 'Vidal', 'Costa', 'Janssen', 'Horvat', 'Lindgren'] },
+    last: ['Becker', 'Hoffmann', 'Rossi', 'Moreau', 'Laurent', 'Nielsen', 'Berg', 'Kowalski', 'Novák', 'Fischer', 'Romano', 'Dubois', 'Larsen', 'Weber', 'Kraus', 'Vidal', 'Costa', 'Janssen', 'Horvat', 'Lindgren', 'Schulz', 'Bauer', 'Lefèvre', 'Girard', 'Mercier', 'Bianco', 'Ferrari', 'Martín', 'Navarro', 'Ortega', 'De Vries', 'Bakker', 'Visser', 'Jensen', 'Hansen', 'Eriksson', 'Nyberg', 'Virtanen', 'Lehtonen', 'Wiśniewski', 'Zieliński', 'Dvořák', 'Kovač', 'Gruber', 'Steiner', 'Peeters', 'Maes', 'Andersen', 'Halvorsen', 'Brunner'] },
   sa: { name: 'Südamerika', nats: ['BR', 'AR', 'CO', 'CL', 'MX', 'UY'],
     first: ['Mateo', 'Santiago', 'Thiago', 'Gabriel', 'Joaquín', 'Benjamín', 'Lucas', 'Rafael', 'Bruno', 'Diego', 'Felipe', 'Tomás'],
     firstF: ['Valentina', 'Camila', 'Sofía', 'Isabella', 'Mariana', 'Lucía', 'Gabriela', 'Daniela', 'Victoria', 'Renata', 'Paula', 'Ana'],
-    last: ['Silva', 'Oliveira', 'González', 'Fernández', 'Pereira', 'Rojas', 'Castro', 'Mendes', 'Herrera', 'Alves', 'Navarro', 'Duarte'] },
+    last: ['Silva', 'Oliveira', 'González', 'Fernández', 'Pereira', 'Rojas', 'Castro', 'Mendes', 'Herrera', 'Alves', 'Navarro', 'Duarte', 'Santos', 'Souza', 'Almeida', 'Rodríguez', 'López', 'Martínez', 'Sánchez', 'Ramírez', 'Torres', 'Flores', 'Vargas', 'Mendoza', 'Ribeiro', 'Carvalho', 'Moreno', 'Acosta', 'Gómez', 'Díaz', 'Romero', 'Suárez', 'Medina', 'Aguilar', 'Ramos', 'Cardoso', 'Barbosa', 'Gomes', 'Araújo', 'Peralta'] },
   as: { name: 'Asien', nats: ['JP', 'KR', 'IN', 'CN', 'TH', 'MY'],
     first: ['Haruki', 'Ren', 'Sota', 'Min-jun', 'Ji-ho', 'Arjun', 'Rohan', 'Wei', 'Kenta', 'Daichi', 'Aarav', 'Hao'],
     firstF: ['Yui', 'Hana', 'Sakura', 'Ji-woo', 'Seo-yeon', 'Ananya', 'Priya', 'Mei', 'Xin', 'Aiko', 'Isha', 'Lan'],
-    last: ['Tanaka', 'Sato', 'Kim', 'Park', 'Sharma', 'Kapoor', 'Chen', 'Lin', 'Watanabe', 'Nakamura', 'Iyer', 'Zhou'] },
+    last: ['Tanaka', 'Sato', 'Kim', 'Park', 'Sharma', 'Kapoor', 'Chen', 'Lin', 'Watanabe', 'Nakamura', 'Iyer', 'Zhou', 'Suzuki', 'Takahashi', 'Kobayashi', 'Yamamoto', 'Choi', 'Jung', 'Wang', 'Li', 'Zhang', 'Liu', 'Huang', 'Patel', 'Singh', 'Nguyen', 'Tran', 'Wong', 'Lim', 'Sato', 'Ito', 'Kato', 'Yoshida', 'Yamada', 'Sasaki', 'Inoue', 'Kimura', 'Lee', 'Kang', 'Yoon', 'Zhao', 'Wu', 'Zhou', 'Gupta', 'Rao', 'Reddy', 'Pham', 'Tan', 'Ong'] },
   na: { name: 'Nordamerika & Ozeanien', nats: ['US', 'CA', 'AU', 'NZ'],
     first: ['Jack', 'Liam', 'Noah', 'Ethan', 'Mason', 'Logan', 'Oliver', 'Cooper', 'Riley', 'Hudson', 'Owen', 'Caleb'],
     firstF: ['Olivia', 'Ava', 'Charlotte', 'Harper', 'Ella', 'Ruby', 'Madison', 'Lily', 'Mia', 'Scarlett', 'Hazel', 'Nora'],
-    last: ['Miller', 'Walker', 'Brooks', 'Hayes', 'Turner', 'Mitchell', 'Carter', 'Reed', 'Murphy', 'Hughes', 'Bennett', 'Foster'] },
+    last: ['Miller', 'Walker', 'Brooks', 'Hayes', 'Turner', 'Mitchell', 'Carter', 'Reed', 'Murphy', 'Hughes', 'Bennett', 'Foster', 'Johnson', 'Williams', 'Brown', 'Davis', 'Anderson', 'Moore', 'Jackson', 'White', 'Harris', 'Martin', 'Thompson', 'Robinson', 'Lewis', 'Hall', 'Allen', 'King', 'Scott', 'Green', 'Baker', 'Adams', 'Nelson', 'Campbell', 'Roberts', 'Morgan'] },
 };
 const STAFF_ROLES = {
   eng: { name: 'Renningenieur', fname: 'Renningenieurin', icon: '🎧', desc: 'Holt mehr aus seinem Fahrer heraus: schnellere Runden und weniger Fahrfehler.' },
@@ -599,7 +610,16 @@ const uid = p => p + Date.now().toString(36).slice(-4) + (uidN++).toString(36) +
 // Frauen und Männer fahren in denselben Ligen – gleiche Stärke, gleiche Chancen
 const FEM_SHARE = 0.5;
 const pickFirst = R => (R.firstF && Math.random() < FEM_SHARE ? pick(R.firstF) : pick(R.first));
-function genName(reg) { const R = REGIONS[reg || pick(Object.keys(REGIONS))]; return { name: pickFirst(R) + ' ' + pick(R.last), nat: pick(R.nats) }; }
+function genNameRaw(reg) { const R = REGIONS[reg || pick(Object.keys(REGIONS))]; return { name: pickFirst(R) + ' ' + pick(R.last), nat: pick(R.nats) }; }
+// Nachnamen sollen sich unter den Fahrern nicht wiederholen (sonst gibt es drei „Müller“ in einer Liga)
+let NAME_RECENT = new Set();
+function uniqName(gen, extra) {
+  const tk = new Set(NAME_RECENT); if (state && state.drivers) state.drivers.forEach(d => tk.add(lastName(d.name))); if (extra) extra.forEach(x => tk.add(x));
+  let n; for (let i = 0; i < 60; i++) { n = gen(); if (!tk.has(lastName(n.name))) break; }
+  NAME_RECENT.add(lastName(n.name)); if (NAME_RECENT.size > 300) NAME_RECENT = new Set();
+  return n;
+}
+const genName = reg => uniqName(() => genNameRaw(reg));
 let FEM_SET = null;
 const isFem = x => { if (!FEM_SET) { FEM_SET = new Set(); Object.values(REGIONS).concat(Object.values(LOCAL_NAMES)).forEach(R => (R.firstF || []).forEach(n => FEM_SET.add(n))); } return !!x && FEM_SET.has(String(x.name).split(' ')[0]); };
 const fm = (x, m, f) => isFem(x) ? f : m;   // passende Form: fm(d, 'er', 'sie')
@@ -690,8 +710,7 @@ function popLeague(s, skipId) {
 // Namen passend zur Liga
 function leagueName(lg) {
   const L = lg && LOCAL_NAMES[lg.names];
-  if (L && Math.random() < 0.8) return { name: pickFirst(L) + ' ' + pick(L.last), nat: pick(L.nats) };
-  return genName(lg && lg.regs ? pick(lg.regs) : null);
+  return uniqName(() => L && Math.random() < 0.8 ? { name: pickFirst(L) + ' ' + pick(L.last), nat: pick(L.nats) } : genNameRaw(lg && lg.regs ? pick(lg.regs) : null), arguments[1]);
 }
 // Neue Liga mit 10 Teams (stark → schwach), Fahrern und Motorherstellern
 function genLeague(lgId, fresh) {
@@ -707,7 +726,8 @@ function genLeague(lgId, fresh) {
   const names = shuffle(lg.teams).slice(0, 10), cols = shuffle(PALETTE), mk = shuffle(MAKER_POOL).slice(0, 3), makers = {};
   mk.forEach((m, i) => { makers[m[0]] = { name: m[1], eng: Math.round(76 + off + [8, 5, 2][i]), rep: [60, 55, 40][i] }; });
   const LEGS = ['oldstar', 'strike', 'unrel', null], teams = [], drivers = [];
-  const used = new Set(), uname = () => { let n; for (let i = 0; i < 40; i++) { n = leagueName(lg); if (!used.has(n.name)) break; } used.add(n.name); return n; };
+  NAME_RECENT = new Set();
+  const used = new Set(), uname = () => { const n = leagueName(lg, used); used.add(lastName(n.name)); return n; };
   names.forEach((nm, r) => {
     // Gruppen: Spitze, Mittelfeld, Ende – ähnlich starke Teams kämpfen gegeneinander
     const q = [5.6, 4.6, 3.6, 1.2, 0.4, -0.4, -1.2, -3.8, -4.8, -5.8][r], c = v => Math.round(v + randn() * 1.3), id = lgId + r;
@@ -1208,9 +1228,27 @@ function initPlayerMgmt(fresh) {
   refreshSpOffers();
   if (state.legacy) applyLegacy();
 }
+function fixDupNames() {
+  if (state.nameFix1) return; state.nameFix1 = true;
+  let ch = false;
+  const seen = new Set(), lg = state.league && LEAGUES[state.league.id], L = lg && LOCAL_NAMES[lg.names];
+  const order = state.drivers.slice().sort((a, b) => (b.teamId === state.teamId) - (a.teamId === state.teamId) || (b.role === 'race') - (a.role === 'race'));
+  order.forEach(d => {
+    if (!d.teamId && d.role !== 'free') return;
+    const ln = lastName(d.name);
+    if (!seen.has(ln)) { seen.add(ln); return; }
+    if (d.teamId === state.teamId) return;   // eigene Leute behalten ihren Namen
+    const pool = (L ? L.last : []).concat(...Object.values(REGIONS).map(R => R.last)).filter(x => !seen.has(x));
+    if (!pool.length) return;
+    const nl = L && L.last.some(x => !seen.has(x)) ? pick(L.last.filter(x => !seen.has(x))) : pick(pool);
+    d.name = d.name.split(' ')[0] + ' ' + nl; seen.add(nl); ch = true;
+  });
+  if (ch) uniqShorts(state.drivers);
+}
 function ensureMgmt() {
   if (!state) return;
   uniqueColors();
+  fixDupNames();
   if (!state.league) state.league = { id: 'world', tier: 5 };
   if (state.makers === undefined) state.makers = null;
   initTeamsMgmt();
@@ -1624,12 +1662,39 @@ function makeWeather(tr) {
   }
   return ev;
 }
-function rainAt(plan, lap) { for (const e of plan) if (lap >= e.s && lap < e.e) return e.i; return 0; }
-function forecastText(plan, tr) {
-  if (!plan.length) return tr.rain > 0.3 ? 'Wolkig, aber trocken erwartet' : 'Trocken und sonnig erwartet';
-  const e = plan[0];
-  if (e.s === 0) return 'Regen zum Start' + (e.e < tr.laps ? ', abtrocknend ab ca. Runde ' + Math.max(2, e.e + randi(-1, 2)) : '');
-  return 'Regen erwartet ab ca. Runde ' + Math.max(1, e.s + randi(-2, 2));
+// Regen setzt langsam ein (Nieseln → Schauer) und lässt langsam nach. lap darf eine Kommazahl sein.
+const RAIN_UP = 3, RAIN_DOWN = 1.5;
+function rainAt(plan, lap) {
+  for (const e of plan) if (lap >= e.s && lap < e.e) {
+    if (e.s === 0) return e.i * clamp((e.e - lap) / RAIN_DOWN, 0.15, 1);
+    return e.i * clamp(Math.min((lap - e.s + 0.15) / RAIN_UP, (e.e - lap) / RAIN_DOWN), 0.08, 1);
+  }
+  return 0;
+}
+// Regenvorhersage in 5-Minuten-Schritten durchs Rennen: je weiter weg, desto ungenauer
+const lapSecOf = tr => tr.base + 3;
+function makeFcBar(plan, tr) {
+  const T = tr.laps * lapSecOf(tr) / 60, n = Math.max(3, Math.ceil(T / 5)), out = [], clim = tr.rain * 45;
+  for (let k = 0; k < n; k++) {
+    const l0 = k * 5 * 60 / lapSecOf(tr), l1 = Math.min(tr.laps, (k + 1) * 5 * 60 / lapSecOf(tr));
+    let r = 0, near = 0;
+    for (let l = l0; l <= l1; l += 0.25) { r = Math.max(r, rainAt(plan, l)); near = Math.max(near, rainAt(plan, l + 3), rainAt(plan, l - 2)); }
+    const u = Math.min(0.75, 0.12 + 0.5 * k / n);
+    const truth = r > 0 ? 62 + r * 33 : near > 0 ? 35 : clim * 0.5;
+    out.push({ m: k * 5, p: Math.round(clamp(truth * (1 - u) + clim * u + randn() * (5 + 10 * u), 0, 97) / 5) * 5 });
+  }
+  return out;
+}
+function forecastText(plan, tr, fc) {
+  const mx = fc && fc.length ? Math.max(...fc.map(x => x.p)) : (plan.length ? 70 : 10);
+  if (plan.length && plan[0].s === 0) return 'Regen zum Start';
+  return mx >= 60 ? 'Regen im Rennen wahrscheinlich' : mx >= 35 ? 'Wechselhaft – Regen möglich' : mx >= 15 ? 'Meist trocken, kleines Regenrisiko' : 'Trocken und sonnig erwartet';
+}
+function fcBarHTML(fc, nowMin) {
+  if (!fc || !fc.length) return '';
+  const list = nowMin == null ? fc : fc.filter(x => x.m + 5 > nowMin);
+  return `<div class="fcbar">${list.map(x => { const m = nowMin == null ? x.m : Math.max(0, Math.round(x.m - nowMin)), a = x.p / 100;
+    return `<div class="fcc" style="--a:${(0.12 + a * 0.8).toFixed(2)}"><b>${x.p}%</b><small>${m === 0 ? (nowMin == null ? 'Start' : 'jetzt') : m + '′'}</small></div>`; }).join('')}</div>`;
 }
 const wetLabel = w => w < 0.12 ? 'Trocken' : w < 0.3 ? 'Feucht' : w < 0.7 ? 'Nass' : 'Sehr nass';
 function weatherPen(t, w) {
@@ -1666,7 +1731,7 @@ const MODE_T = { push: -0.8, normal: 0, save: 0.8 }, MODE_W = { push: 1.6, norma
 function lapTimeRaw(tr, tm, d, o) {
   const car = tm.car;
   const perf = car.aero * tr.wA + car.engine * tr.wP + car.chassis * (1 - tr.wA - tr.wP);
-  let t = tr.base + (82 - perf) * 0.06 + (85 - d.pace) * 0.035;
+  let t = tr.base + (82 - perf) * 0.06 + (85 - d.pace) * 0.05;   // Tempo-Wert: 10 Punkte ≈ 0,5 s pro Runde
   if (isDry(o.tyre)) t += TYRE[o.tyre].delta;
   const w = o.wear || 0;
   t += tyreLoss(w);
@@ -1678,7 +1743,7 @@ function lapTimeRaw(tr, tm, d, o) {
   t += (o.dmg || 0) * 1.2;
   return t;
 }
-const tyreFactor = (tr, d) => tr.abr * (1.25 - (d.tyre - lvlOff()) * 0.005);
+const tyreFactor = (tr, d) => tr.abr * clamp(0.86 - (d.tyre - lvlOff() - 78) * 0.012, 0.6, 1.2);   // Reifen-Wert: 10 Punkte ≈ 12 % weniger Verschleiß
 function stintLaps(tr, d, t) { return Math.floor((TYRE_CLIFF + 0.08) / (TYRE[t].wear * tyreFactor(tr, d))); }
 
 // Wochenend-Form: wie gut passt das Setup zur Strecke? Sorgt für Abwechslung.
@@ -1914,7 +1979,7 @@ function qualiScreenHTML() {
     <div class="rbar">
       <button class="iconbtn qback" data-act="qback" aria-label="Zurück">‹</button>
       <div class="lapc"><small class="trn">${esc(tr.name)}</small><b><span class="rl">Quali</span> <span id="qClockT"></span></b></div>
-      <div class="weather qwx" title="${esc(wetLabel(wet) + ' · ' + wk.forecast)}"><span class="wi">${icon}</span>${wk.plan.length ? '<small>Regen<br>erwartet</small>' : ''}</div>
+      <div class="weather qwx" title="${esc(wetLabel(wet) + ' · ' + wk.forecast)}"><span class="wi">${icon}</span>${wk.fc && Math.max(...wk.fc.map(x => x.p)) >= 30 ? '<small>Regen<br>möglich</small>' : ''}</div>
       <div class="spd"><button id="qPauseBtn" data-act="qpause">⏸</button>${SPEED_LABELS.map((l, i) => `<button data-act="qspeed" data-v="${i}">${l}</button>`).join('')}</div>
     </div>
     <div class="trackwrap">
@@ -2091,7 +2156,7 @@ function drawQuali() {
   wk.lineup.forEach(id => { const c = Q.cars[id], p = c ? qCarPos(id, c, Q.t) : null; if (!p) return; (drv(id).teamId === state.teamId ? mine : others).push([id, p, c]); });
   const dot = (p, col, me, label, fly) => {
     ctx.beginPath(); ctx.arc(p[0], p[1], me ? 4.6 : 3.1, 0, Math.PI * 2); ctx.fillStyle = col; ctx.globalAlpha = me || fly ? 1 : 0.7; ctx.fill(); ctx.globalAlpha = 1;
-    ctx.lineWidth = me ? 1.8 : 1; ctx.strokeStyle = me ? '#fff' : 'rgba(0,0,0,.9)'; ctx.stroke();
+    ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.stroke();
     if (label) { const sp = ctx.getTransform().transformPoint(new DOMPoint(p[0], p[1])); if (sp.x / dpr > v.tw && sp.x / dpr < W - 40) uprightText(ctx, dpr, label, p[0], p[1], 7, -6, 11, '#fff'); }
   };
   // Autos in der Box (geparkt bzw. im Umbau)
@@ -2099,7 +2164,7 @@ function drawQuali() {
     const c = Q.cars[id]; if (!c || (c.st !== 'box' && c.st !== 'chg')) return;
     const d = drv(id), me = d.teamId === state.teamId, slot = lineup(d.teamId).findIndex(x => x.id === id), p = qBoxPoint(d.teamId, Math.max(0, slot));
     ctx.beginPath(); ctx.arc(p[0], p[1], me ? 2.6 : 1.9, 0, Math.PI * 2); ctx.fillStyle = team(d.teamId).color; ctx.globalAlpha = me ? 1 : 0.65; ctx.fill(); ctx.globalAlpha = 1;
-    ctx.lineWidth = 0.7; ctx.strokeStyle = me ? '#fff' : 'rgba(0,0,0,.8)'; ctx.stroke();
+    ctx.lineWidth = 0.7; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.stroke();
     if (me && c.st === 'chg') { ctx.font = '700 4px system-ui, sans-serif'; ctx.fillStyle = '#ffd54f'; ctx.fillText('🔧', p[0] + 3, p[1] - 2); }
     if (me && v.cam.z > 1.6) uprightText(ctx, dpr, d.short, p[0], p[1], 0, slot === 0 ? -8 : 14, 10, '#fff', 'center');
   });
@@ -2161,7 +2226,7 @@ function initRace() {
   const tr = curTrack(), wk = state.weekend;
   race = {
     tr, geo: trackGeo(tr), setOff: wk.setOff || { a: 0, s: 0 }, L: TRACK_L, total: tr.laps, time: 0, cars: [], sc: { active: false, endLap: 0 }, vsc: { active: false, until: 0, ending: false },
-    wet: wk.initWet, plan: wk.plan, wasWet: wk.initWet > 0.25, raining: rainAt(wk.plan, 0) > 0,
+    wet: wk.initWet, plan: wk.plan, fc: wk.fc || makeFcBar(wk.plan, tr), wasWet: wk.initWet > 0.25, raining: rainAt(wk.plan, 0) > 0,
     chequered: false, done: false, log: [], speedIdx: 1, paused: false, heat: !!(state.calendar[state.round] || {}).heat, lights: { t: 0, out: 4.2 + rand(0.3, 1.6) }, fastest: { time: 1e9, car: null }, sb: [1e9, 1e9, 1e9],
     overtakes: 0, order: { type: 'free', yielder: null }, notes: [],
   };
@@ -2236,11 +2301,14 @@ function step(dt) {
   if (!active.length) { R.done = true; return; }
 
   // Wetter
-  const rain = rainAt(R.plan, leaderLap());
-  const tau = rain > R.wet ? 80 : 240;
+  let lf = 0; for (const c of R.cars) if (!c.dnf) lf = Math.max(lf, c.dist / L);
+  const rain = rainAt(R.plan, Math.max(0, lf));
+  const tau = rain > R.wet ? 170 : 300;   // die Strecke wird nach und nach nass – und trocknet langsam ab
   R.wet = clamp(R.wet + (rain - R.wet) * Math.min(1, dt / tau), 0, 1);
   if (R.wet > 0.25) R.wasWet = true;
-  if (rain > 0 && !R.raining) { R.raining = true; log('🌧️ Es regnet!', 'rain'); }
+  if (rain > 0 && !R.raining) { R.raining = true; log(rain < 0.3 ? '🌦️ Erste Regentropfen …' : '🌧️ Es regnet!', 'rain'); }
+  if (R.raining && rain > 0.45 && !R.rainHard) { R.rainHard = true; log('🌧️ Der Regen wird stärker!', 'rain'); }
+  if (rain === 0) R.rainHard = false;
   else if (rain === 0 && R.raining) { R.raining = false; log('🌤️ Regen vorbei – Strecke trocknet', 'rain'); }
 
   teamOrders();
@@ -2323,7 +2391,7 @@ function step(dt) {
     // Windschatten macht auch gleich schnelle Autos zu Angreifern
     const effPace = c.pace * (1 + 0.002 * (c.slip || 0));
     if (c.cd > 0 || effPace <= ahead.pace || (!zone && !lapping)) { c.v = ahead.v * 0.999; continue; }
-    let p = lapping ? 0.92 : clamp(0.02 + ((effPace - ahead.pace) / ahead.pace) * 7 * R.tr.ovt + 0.015 * (c.slip || 0), 0.015, 0.35);
+    let p = lapping ? 0.92 : clamp(0.02 + ((effPace - ahead.pace) / ahead.pace) * 7 * Math.pow(ovtEff(R.tr), 1.6) + 0.015 * (c.slip || 0), 0.012, 0.38);
     if (!lapping) p *= STYLE_ATT[c.style] * STYLE_DEF[ahead.style] * (c.trait === 'attack' ? 1.35 : c.trait === 'late' ? 1.2 : 1) * (ahead.trait === 'defend' ? 0.7 : 1);
     const blocking = ahead.block && !lapping;
     if (blocking) p *= 0.3;
@@ -2570,7 +2638,7 @@ function lapEvents(c) {
   const R = race, w = R.wet, dry = isDry(c.tyre);
   if (!neutral() && !c.pit) {
     const off = lvlOff();   // Fehlerrisiko relativ zum Niveau der Liga
-    let pErr = (0.003 + (100 - (c.d.cons - off)) * 0.0004) * (1.25 - (c.engR - off * 0.6) / 200);
+    let pErr = Math.max(0.0015, (100 - (c.d.cons - off)) * 0.0006 - 0.0011) * (1.25 - (c.engR - off * 0.6) / 200);   // Konstanz: deutlich weniger Fehler
     if (c.mode === 'push') pErr *= 1.15 + 0.6 * c.wear; else if (c.mode === 'save') pErr *= 0.6;
     if (c.trait === 'calm') pErr *= 0.6; else if (c.trait === 'hot') pErr *= 1.5; else if (c.trait === 'cool' && c.chased) pErr *= 0.4;
     pErr += dry ? w * w * 0.35 : w * 0.02;
@@ -2633,7 +2701,7 @@ function deployVSC(reason) {
 }
 // Nach einem Zwischenfall: Safety-Car (pSC), Virtual Safety Car (pVSC) oder weiterfahren
 function neutralize(pSC, pVSC) {
-  const r = Math.random();
+  const r = Math.random(); pSC *= (race.tr.scr || 1);
   if (r < pSC) deploySC();
   else if (r < pSC + pVSC) deployVSC();
 }
@@ -2739,7 +2807,7 @@ function finishRace() {
   const crashes = R.cars.filter(c => c.isP && c.crashed).length;
   const dmgCost = R.cars.filter(c => c.isP && !c.crashed && c.dmg > 0).length;
   const lines = [...raceFinance(cls), ['Preisgeld (' + teamPts + ' Pkt.)', round01(teamPts * PRIZE_PT * M * eco() * RF)]];
-  const plc = cls.map((c, i) => c.team.id === pT.id && !c.dnf ? i + 1 : 0).filter(p => p > POINTS.length);
+  const plc = cls.map((c, i) => c.team.id === pT.id && !c.dnf ? i + 1 : 0).filter(p => p > 0);
   if (plc.length) lines.push(['Platzierungsgeld (' + plc.map(p => 'P' + p).join(', ') + ')', round01(plc.reduce((a, p) => a + placeMoney(p, cls.length), 0))]);
   lines.push(['Gehälter', -round01(payroll() / RACES)], ['Betriebskosten', -round01(Mx(0.6) * RF)]);
   if (facUpkeep()) lines.push(['Unterhalt Infrastruktur', -facUpkeep()]);
@@ -3084,7 +3152,6 @@ function drawRace() {
         ctx.beginPath(); ctx.moveTo(ps.x - Math.cos(ps.a) * 3, ps.y - Math.sin(ps.a) * 3); ctx.lineTo(ps.x - Math.cos(ps.a) * (3 + l), ps.y - Math.sin(ps.a) * (3 + l)); ctx.stroke();
       }
       ctx.beginPath(); ctx.arc(ps.x + 0.7, ps.y + 1.1, 3.3 * s, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,.45)'; ctx.fill();   // Schatten
-      if (c.isP) { ctx.beginPath(); ctx.arc(ps.x, ps.y, 3.3 * s + 2.6, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,.16)'; ctx.fill(); }
       if (c.slip > 0.15) {
         ctx.save(); ctx.translate(ps.x, ps.y); ctx.rotate(ps.a);
         ctx.strokeStyle = 'rgba(200,230,255,' + (0.25 + 0.45 * c.slip) + ')'; ctx.lineWidth = 1;
@@ -3094,7 +3161,7 @@ function drawRace() {
       }
       ctx.beginPath(); ctx.arc(ps.x, ps.y, 3.3 * s, 0, Math.PI * 2);
       ctx.fillStyle = c.team.color; ctx.fill();
-      ctx.lineWidth = c.isP ? 1.8 : 1; ctx.strokeStyle = c.isP ? '#fff' : 'rgba(0,0,0,.9)'; ctx.stroke();
+      ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.stroke();
       // Namen aufrecht in Bildschirm-Koordinaten – auch bei gedrehter oder gekippter Kamera lesbar
       const sp = ctx.getTransform().transformPoint(new DOMPoint(ps.x, ps.y)), lx = sp.x / dpr + 8, ly = sp.y / dpr + (c.isP ? 0 : -6);
       const free = c.isP || !labels.some(q => Math.abs(q[0] - lx) < 24 && Math.abs(q[1] - ly) < 11);
@@ -3118,13 +3185,11 @@ function drawRace() {
   }
 }
 
-function liveForecast() {
-  const lead = leaderLap();
-  for (const e of race.plan) {
-    if (lead < e.s && e.s - lead <= 4) return 'Regen in ~' + (e.s - lead) + ' Rd.';
-    if (lead >= e.s && lead < e.e && e.e - lead <= 2) return 'Regen lässt nach';
-  }
-  return '';
+function liveForecast() {   // nächster Vorhersage-Abschnitt mit nennenswertem Regenrisiko
+  const fc = race.fc; if (!fc) return '';
+  const now = race.time / 60, nx = fc.filter(x => x.m + 5 > now).slice(0, 3);
+  const hit = nx.find(x => x.p >= 30);
+  return hit ? '☔ ' + (hit.m <= now ? 'jetzt' : 'in ' + Math.round(hit.m - now) + '′') + ' ' + hit.p + ' %' : '';
 }
 function orderText() {
   const o = race.order;
@@ -3174,7 +3239,6 @@ function buildCtrl() {
       <div class="dp-g" id="cg${i}"></div>
       <div class="dp-sec" id="csec${i}"></div>
       <div class="dp-t"><span class="tyre sm" id="ct${i}"></span><div class="wbar"><i id="cw${i}"></i></div><span class="wtxt" id="cwt${i}"></span></div>
-      <div class="dp-stint" id="cst${i}"></div>
       <div class="dp-s"><span id="cf${i}"></span><span id="ck${i}"></span></div>
       <div class="seg modes">${Object.keys(MODES).map(m => `<button data-act="mode" data-i="${i}" data-m="${m}" id="cm${i}${m}">${MODES[m]}</button>`).join('')}</div>
       <div class="dp-b"><button data-act="radio" data-i="${i}">📻 Funk</button><button data-act="pitmenu" data-i="${i}" id="cb${i}" class="pitb">🔧 Box</button></div>
@@ -3240,8 +3304,6 @@ function updateRaceUI() {
     wb.style.width = (cond * 100) + '%';
     wb.style.background = c.wear < TYRE_CLIFF - 0.15 ? '#43a047' : c.wear < TYRE_CLIFF ? '#fdd835' : '#e53935';
     $('#cwt' + i).textContent = Math.round(cond * 100) + '% · ' + (c.lap - c.stintStart) + ' Rd';
-    const st = $('#cst' + i);
-    if (st) st.innerHTML = 'Bisher: ' + ((c.stints || []).some(x => x.n > 0) ? c.stints.filter(x => x.n > 0).map(x => `<span class="tyre xs ${x.t}">${x.t}</span> ${x.n} Rd`).join(' › ') : '–');
     const fm = fuelMargin(c), cf = $('#cf' + i);
     cf.textContent = '⛽ ' + fmtSigned(fm, 1) + ' Rd'; cf.className = fm < 0 ? 'neg' : '';
     const ck = $('#ck' + i);
@@ -3346,6 +3408,8 @@ const SHEETS = {
     const ruleHint = !R.wasWet && dryUsed(c) < 2 ? '<p class="rule small">📋 Pflicht: Im Trockenen muss noch eine zweite Trockenmischung gefahren werden.</p>' : '';
     return sheetHead('🔧 Boxenstopp · ' + esc(c.d.name)) + `
       <div class="muted small">Aktuell: ${TYRE[c.tyre].name} · ${Math.round((1 - c.wear) * 100)} % · ${c.lap - c.stintStart} Runden alt · noch ${remain} Runden · Rennen pausiert ⏸</div>
+      <div class="cap">Bisherige Stints</div>
+      <div class="stintlist">${(c.stints || []).filter(x => x.n > 0).concat([{ t: c.tyre, n: c.lap - c.stintStart, now: true }]).map((x, k) => `<span class="st${x.now ? ' now' : ''}"><small>${k + 1}.</small><span class="tyre xs ${x.t}">${x.t}</span>${x.n} Rd${x.now ? ' (jetzt)' : ''}</span>`).join('')}</div>
       <div class="cap">Reifen</div><div class="tgrid">${cards}</div>${ruleHint}
       <div class="cap">Reparatur</div>
       ${c.dmg > 0.04 ? `<button class="opt ${d.repair ? 'on' : ''}" data-act="pdr"><b>🔧 Frontflügel tauschen (+5–7 s)</b><small>Der Schaden kostet aktuell ${fmtNum(c.dmg * 1.2, 1)} s pro Runde.</small></button>` : '<p class="muted small">✅ Kein Schaden am Auto.</p>'}
@@ -3452,14 +3516,22 @@ const R_SCREENS = {
       <section class="card">
         <div class="cap">Strecke · ${esc(tr.country)}</div>
         <canvas id="wkCv" class="mini"></canvas>
-        <div class="chips"><span>${tr.laps} Runden</span><span>${trackType(tr)}</span><span>Verschleiß ${abrLabel(tr.abr)}</span></div>
+        <div class="chips"><span>${tr.laps} Runden</span><span>${trackType(tr)}</span><span>Verschleiß ${abrLabel(tr.abr)}</span><span>Überholen ${ovtLabel(tr)}</span><span>🟡 Safety-Car ${scChance(tr)} %</span></div>
         <div class="qsecs">${S.map((x, i) => `<span><b>S${i + 1}</b> ${secKind(x)}</span>`).join('')}</div>
       </section>
       <section class="card">
         <div class="cap">Wetterbericht</div>
-        <div class="fc">${wk.plan.length ? '🌧️' : '☀️'} ${esc(wk.forecast)}</div>
+        <div class="fc">${wk.plan.length ? '🌦️' : '☀️'} ${esc(forecastText(wk.plan, tr, wk.fc || (wk.fc = makeFcBar(wk.plan, tr))))}</div>
+        <div class="small muted" style="margin-top:6px">Regenwahrscheinlichkeit im Rennen (Minuten nach dem Start):</div>
+        ${fcBarHTML(wk.fc)}
         ${pds.filter(d => traitOf(d) === 'rain' && wk.plan.length).map(d => `<p class="small pos">🌧️ ${esc(d.name)} ist ${fm(d, 'Regenspezialist', 'Regenspezialistin')} – Regen kommt gelegen!</p>`).join('')}
-        <p class="small muted">Bei Regen brauchen die Autos mehr Abtrieb und ein weicheres Fahrwerk.</p>
+        <p class="small muted">Regen kommt nach und nach: erst nieselt es, dann wird die Strecke immer nasser. Wann du auf Intermediates wechselst, ist dein Risiko. Bei Regen brauchen die Autos mehr Abtrieb und ein weicheres Fahrwerk.</p>
+      </section>
+      <section class="card">
+        <div class="cap">Setup kurz erklärt</div>
+        <p class="small"><b>🪽 Abtrieb</b> – <b>Kurven</b>: viel Flügel, schnell in Kurven, langsamer auf Geraden. <b>Geraden</b>: wenig Flügel, hoher Topspeed, weniger Grip in Kurven.</p>
+        <p class="small"><b>🔩 Fahrwerk</b> – wie straff das Auto federt. <b>Weich</b>: schluckt Randsteine und Bodenwellen, gut in langsamen, engen Ecken und bei Regen. <b>Hart</b>: das Auto wankt kaum, gut in schnellen Kurven, aber unruhig über Randsteine. <b>Neutral</b> liegt dazwischen.</p>
+        <p class="small muted">Welches Setup am besten passt, zeigen die Sektorzeiten im Qualifying. Die Sektor-Beschreibung oben (z. B. „langsame Ecken“) ist ein guter Hinweis.</p>
       </section>
       ${trackFitCard(tr)}
       <button class="btn primary big wide" data-act="wkstep" data-v="quali">Weiter zum Qualifying ›</button>`;
@@ -4194,7 +4266,7 @@ function startWeekend() {
     notes.forEach(pushNews);
     const plan = makeWeather(tr);
     const r0 = rainAt(plan, 0);
-    const initWet = r0 ? r0 * 0.85 : 0;
+    const initWet = r0 ? r0 * 0.85 : 0, fc = makeFcBar(plan, tr);
     const ids = [];
     state.teams.forEach(t => lineup(t.id).forEach(d => ids.push(d.id)));
     const setOff = { a: rand(-0.35, 0.35), s: rand(-0.35, 0.35) };   // Wind, Asphalt: jedes Wochenende etwas anders
@@ -4205,7 +4277,7 @@ function startWeekend() {
     const id = idealFor(initWet);
     const startTyres = {};
     ids.filter(x => drv(x).teamId === state.teamId).forEach(x => { startTyres[x] = id === 'D' ? 'M' : id; });
-    state.weekend = { plan, initWet, lineup: ids, grid, form, setup, setOff, quali: { runs: {}, done: false }, startTyres, forecast: forecastText(plan, tr), notes };
+    state.weekend = { plan, initWet, lineup: ids, grid, form, setup, setOff, quali: { runs: {}, done: false }, startTyres, fc, forecast: forecastText(plan, tr, fc), notes };
     ui.wkStep = 'info';
     save();
   }

@@ -506,3 +506,13 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 /* v49: 3D-Ansicht */
 #track3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .dp-b .qgo.abort { background: #3a2f10; border-color: #ffb300; color: #ffd54f; }
+/* Regenvorhersage-Leiste (5-Minuten-Abschnitte) */
+.fcbar { display: flex; gap: 3px; margin-top: 6px; overflow-x: auto; }
+.fcc { flex: 1; min-width: 34px; text-align: center; border-radius: 6px; padding: 4px 2px; background: rgba(30,136,229,var(--a)); border: 1px solid rgba(255,255,255,.08); }
+.fcc b { display: block; font-size: 12px; }
+.fcc small { display: block; font-size: 10px; color: #c9d3e2; }
+/* alle Reifen-Stints im Box-Menü */
+.stintlist { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.stintlist .st { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; background: var(--card2); border-radius: 8px; padding: 3px 7px; }
+.stintlist .st small { color: #8f97a6; }
+.stintlist .st.now { outline: 1px solid rgba(255,255,255,.25); }
