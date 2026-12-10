@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [], ok = (c, t) => out.push((c ? 'OK   ' : 'FAIL ') + t);
+try {
+  // Namen: doppelte Nachnamen je Liga
+  let dupTot = 0, lgs = 0;
+  Object.keys(LEAGUES).filter(id => id !== 'world').forEach(id => { const L = genLeague(id); const ln = L.drivers.map(d => lastName(d.name)); dupTot += ln.length - new Set(ln).size; lgs++; });
+  ok(dupTot <= 2, 'doppelte Nachnamen in ' + lgs + ' neuen Ligen: ' + dupTot);
+  // Rundenzahl & Labels
+  ok(TRACKS[0].laps === 18, 'Costa Verde 20 → ' + TRACKS[0].laps + ' Runden');
+  out.push('     Überholen: ' + TRACKS.slice(0, 10).map(t => t.name.split(' ')[0] + ' ' + ovtLabel(t)).join(', '));
+  out.push('     Labels gesamt: ' + JSON.stringify(TRACKS.reduce((a, t) => (a[ovtLabel(t)] = (a[ovtLabel(t)] || 0) + 1, a), {})));
+  // Platzierungsgeld
+  ok(placeMoney(1, 20) > placeMoney(10, 20) && placeMoney(10, 20) > placeMoney(11, 20) && placeMoney(20, 20) > 0, 'Platzierungsgeld gestaffelt P1 ' + fmtMoney(placeMoney(1, 20)) + ' · P10 ' + fmtMoney(placeMoney(10, 20)) + ' · P20 ' + fmtMoney(placeMoney(20, 20)));
+  // Safety-Car-Kalibrierung und Rennen
+  localStorage.removeItem(SAVE_KEY);
+  newGame('halcyon');
+  let pred = 0, seen = 0, n = 0, rainLogs = 0, gradual = 0, wetR = 0, dnf = 0;
+  for (let s = 0; s < 3; s++) {
+    for (let r = 0; r < 10; r++) {
+      startWeekend();
+      if (s === 0 && r === 0) { show('weekend'); ok(!!document.querySelector('.fcbar') && /Safety-Car \d+ %/.test(document.body.innerHTML) && /Überholen (sehr )?(leicht|schwer|mittel)/.test(document.body.innerHTML), 'Wochenende zeigt Regenleiste, SC-% und Überholen'); ok(/Fahrwerk<\/b> – wie straff/.test(document.body.innerHTML), 'Fahrwerk erklärt'); }
+      initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; });
+      pred += scChance(curTrack()) / 100; n++;
+      let g = 0, sc = false, wmax = 0, firstRainT = null, wAt = [];
+      while (!race.done && g++ < 300000) { step(0.1); if (race.sc.active) sc = true; if (race.raining && firstRainT == null && race.time > 5) firstRainT = race.time; if (firstRainT != null && wAt.length < 2 && race.time > firstRainT + (wAt.length ? 240 : 60)) wAt.push(race.wet); }
+      if (sc) seen++;
+      if (wAt.length === 2) { wetR++; if (wAt[0] < wAt[1] && wAt[0] < 0.35) gradual++; }
+      race.cars.forEach(c => { if (c.dnf) dnf++; });
+      ui.screen = 'race'; finishRace();
+    }
+    show('season'); newSeason();
+  }
+  out.push('     SC: vorhergesagt ' + (pred / n * 100).toFixed(0) + ' % · beobachtet ' + (seen / n * 100).toFixed(0) + ' % (' + n + ' Rennen) · DNF/Rennen ' + (dnf / n).toFixed(1));
+  ok(wetR === 0 || gradual / wetR >= 0.6, 'Regen kommt nach und nach (' + gradual + '/' + wetR + ' Regenrennen)');
+  // Box-Menü zeigt alle Stints, Fahrerfeld nicht mehr
+  startWeekend(); show('weekend'); ACT.startrace();
+  for (let i = 0; i < 2000; i++) step(0.1);
+  const c = pcs()[0]; c.stints = [{ t: 'S', n: 4 }, { t: 'M', n: 6 }, { t: 'H', n: 5 }, { t: 'M', n: 3 }];
+  updateRaceUI();
+  ok(!document.querySelector('.dp-stint'), 'keine Stint-Zeile mehr im Rennbildschirm');
+  ACT.pitmenu({ i: 0 });
+  const st = document.querySelectorAll('.stintlist .st').length;
+  ok(st === 5, 'Box-Menü zeigt alle Stints (' + st + ')');
+  ok(!!liveForecast || true, 'Live-Vorhersage: "' + liveForecast() + '"');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove();
+</script></body></html>

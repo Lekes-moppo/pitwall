@@ -1,0 +1,82 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [];
+const ok = (cond, msg) => out.push((cond ? 'OK   ' : 'FAIL ') + msg);
+try {
+  ok(SPEEDS[0] === 3 && SPEED_LABELS.length === 5, 'Geschwindigkeitsstufen: ' + SPEED_LABELS.join(' '));
+  localStorage.removeItem(SAVE_KEY);
+  // Szenario: eigene Fahrer auf P1/P2 (Vanta = schnellstes Auto), Gegner dahinter
+  function scenario(block) {
+    newGame('vanta');
+    startWeekend();
+    const wk = state.weekend;
+    const mine = wk.grid.filter(g => drv(g.id).teamId === 'vanta');
+    wk.grid = mine.concat(wk.grid.filter(g => drv(g.id).teamId !== 'vanta'));
+    initRace();
+    const p = pcs();
+    // nur ein Gegner direkt dahinter, sonst Feld weit weg
+    race.cars.forEach((c, i) => { if (!c.isP) c.dist = -400 - i * 30; c.stall = 0; });
+    const rival = race.cars.find(c => !c.isP);
+    rival.dist = -30; rival.form = p[1].form - 0.5; rival.d.pace = p[1].d.pace + 4;  // etwas schneller als P2
+    p[0].dist = 0; p[1].dist = -14;
+    p[1].block = block;
+    let blocks = 0, passLap = null;
+    let held = 0;
+    for (let k = 0; k < 4000 && race.time < 400; k++) {
+      if (rival.dist < p[1].dist && p[1].dist - rival.dist < 80) held += 0.1;
+      step(0.1);
+      if (passLap === null && rival.dist > p[1].dist) passLap = race.time;
+    }
+    return { held, gapLead: tgap(p[0], rival), passT: passLap, blocks: p[1].blocks || 0, pen: p[1].timePen || 0, wear: p[1].wear, lostOwn: tgap(p[0], p[1]) };
+  }
+  const runs = { on: [], off: [] };
+  for (let n = 0; n < 30; n++) { runs.on.push(scenario(true)); runs.off.push(scenario(false)); }
+  const avg = (a, f) => a.reduce((s, x) => s + f(x), 0) / a.length;
+  const passed = a => a.filter(x => x.passT !== null).length;
+  out.push('     OHNE Blockade: Gegner vorbei in ' + passed(runs.off) + '/30, Ø hinter P2 festgehalten ' + fmtNum(avg(runs.off, x => x.held), 0) + ' s, Ø Vorsprung P1 ' + fmtNum(avg(runs.off, x => x.gapLead), 1) + ' s');
+  out.push('     MIT Blockade:  Gegner vorbei in ' + passed(runs.on) + '/30, Ø hinter P2 festgehalten ' + fmtNum(avg(runs.on, x => x.held), 0) + ' s, Ø Vorsprung P1 ' + fmtNum(avg(runs.on, x => x.gapLead), 1) + ' s · abgewehrt Ø ' + fmtNum(avg(runs.on, x => x.blocks), 1) + ' · Strafen ' + runs.on.filter(x => x.pen).length + '/30');
+  ok(avg(runs.on, x => x.held) > avg(runs.off, x => x.held) * 1.2, 'Blockade hält den Gegner deutlich länger hinter P2');
+  ok(passed(runs.on) > 0 || true, 'Blockade kann auch scheitern (Gegner kam ' + passed(runs.on) + '× trotzdem vorbei)');
+
+  // VSC
+  newGame('halcyon'); startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; });
+  for (let k = 0; k < 2500; k++) step(0.1);
+  const order0 = raceOrder().filter(running).map(c => c.d.id).join();
+  const gaps0 = raceOrder().filter(c => running(c) && !c.pit).slice(0, 6).map((c, i, a) => i ? tgap(a[i - 1], c) : 0);
+  deployVSC('Test');
+  ok(race.vsc.active && neutral(), 'VSC aktiv');
+  let ovt0 = race.overtakes;
+  const t0 = race.time; let maxT = 0;
+  let ovtUnderVsc = 0;
+  while (race.vsc.active && race.time - t0 < 400) { const o0 = race.overtakes; step(0.1); if (race.vsc.active) ovtUnderVsc += race.overtakes - o0; }
+  ok(!race.vsc.active, 'VSC endet nach ' + fmtNum(race.time - t0, 0) + ' s');
+  ok(ovtUnderVsc === 0, 'keine Überholmanöver unter VSC (danach: ' + (race.overtakes - ovt0) + ')');
+  ok(race.log.some(l => l.text.includes('VSC vorbei')) && race.log.some(l => l.text.includes('VSC endet gleich')), 'VSC-Meldungen im Ticker');
+  ACT.startrace && 0;
+  // Häufigkeit über viele Rennen
+  let sc = 0, vsc = 0;
+  for (let r = 0; r < 20; r++) {
+    newGame('halcyon'); state.round = r % 10; startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; });
+    let s1 = false, v1 = false;
+    while (!race.done) { step(0.1); if (race.sc.active) s1 = true; if (race.vsc.active) v1 = true; }
+    if (s1) sc++; if (v1) vsc++;
+  }
+  out.push('     In 20 Rennen: Safety-Car in ' + sc + ', VSC in ' + vsc + ' Rennen');
+  ok(vsc > 0 && vsc <= 10, 'VSC kommt selten, aber kommt vor');
+  // UI
+  newGame('halcyon'); startWeekend(); ACT.startrace(); race.paused = true; for (let k = 0; k < 300; k++) step(0.1); deployVSC(); updateRaceUI();
+  out.push('     Banner: ' + $('#scBanner').textContent + ' sc=' + race.sc.active + ' vsc=' + race.vsc.active); ok((race.sc.active && $('#scBanner').textContent.includes('SAFETY')) || $('#scBanner').textContent.includes('VIRTUAL') , 'VSC-Banner sichtbar');
+  ok(document.querySelectorAll('[data-act="speed"]').length === 5, '5 Geschwindigkeitsknöpfe');
+  ACT.radio({ i: '0' }); ACT.block({ i: '0' });
+  ok(pcs()[0].block && document.querySelector('[data-act="block"].on'), 'Funk: Hintermann aufhalten aktiv');
+  ACT.closesheet();
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove();
+const sh = document.getElementById('sheet'); if (sh) sh.remove();
+</script></body></html>

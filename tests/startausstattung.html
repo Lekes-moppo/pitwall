@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [], ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+try {
+  localStorage.removeItem(SAVE_KEY);
+  newGame('vanta'); ok(state.fac.factory === 4 && state.academy.level === 3, 'Vanta startet gut ausgebaut');
+  newGame('tundra');
+  ok(state.academy.level === 0 && state.fac.factory === 1, 'Tundra: kein Jugendzentrum');
+  ok(facUpkeep() === 0, 'Kein negativer Unterhalt');
+  ui.tab = 'talent'; show('hq');
+  ok(document.body.textContent.includes('kein Jugendzentrum'), 'Hinweis im Talent-Reiter');
+  ok([...document.querySelectorAll('[data-act="sign"]')].every(b => b.disabled), 'Aufnehmen gesperrt');
+  const c = facCost('academy', 0); out.push('     Neubau Jugendzentrum: ' + fmtMoney(c) + ', ' + FAC_WEEKS[0] + ' Wochen');
+  state.money = 30 * M; ACT.facup({ k: 'academy' });
+  ok(document.querySelector('#sheet').textContent.includes('Neubau'), 'Dialog sagt Neubau'); ACT.cfok();
+  advanceWeek(state.build.done); ok(state.academy.level === 1 && academyCap(1) === 2, 'Nach Bau: Stufe 1');
+  show('hq'); ok([...document.querySelectorAll('[data-act="sign"]')].some(b => !b.disabled) || state.scouting.reports.length === 0, 'Aufnehmen wieder möglich');
+  ok(state.teams.every(t => t.fac), 'KI-Teams haben Anlagen');
+  const old = JSON.parse(JSON.stringify(state)); old.v = 6; old.teams.forEach(t => delete t.fac); old.academy.level = 3;
+  const m = migrate(old); ok(m.v >= 7 && m.academy.level === 3 && m.teams.every(t => t.fac), 'Migration: eigener Stand bleibt');
+  ui.preview = genLeague('world', true); show('teams'); ok(document.querySelectorAll('.tc-fac').length >= 10, 'Teamauswahl zeigt Anlagen');
+  // eine Saison mit KI-Entwicklung läuft fehlerfrei
+  newGame('brightwater'); for (let r = 0; r < 3; r++) { state.round = r; startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; }); while (!race.done) step(0.1); finishRace(); }
+  ok(true, 'Rennen laufen');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove(); const sh = document.getElementById('sheet'); if (sh) sh.remove();
+</script></body></html>

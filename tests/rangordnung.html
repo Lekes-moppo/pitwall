@@ -1,0 +1,34 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head><body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs=[];window.addEventListener('error',e=>window.__errs.push(e.message+' @'+e.lineno));window.__PITWALL_TEST=true;</script>
+<script src="../game.js"></script>
+<script>
+const out=[], ok=(c,t)=>out.push((c?'OK   ':'FAIL ')+t);
+try{
+ localStorage.removeItem(SAVE_KEY); newGame('de9','de');
+ ok(!state.hier || state.hier.mode==='equal','Standard: 50/50');
+ ui.tab='team'; show('hq');
+ ok(document.querySelectorAll('[data-act="hier"]').length===3,'Auswahl in der Teamzentrale (3 Knöpfe)');
+ ACT.hier({v:'1'}); ok(state.hier.mode==='n1'&&state.hier.first===1,'Nr. 1 = Cockpit 2 gewählt');
+ ok(/ist Nr\. 1/.test(document.body.innerHTML),'Erklärung angezeigt');
+ const first=lineup(state.teamId)[1];
+ startWeekend(); initRace();
+ const n1=race.cars.filter(c=>c.n1); ok(n1.length===1&&n1[0].d.id===first.id,'Im Rennen ist genau '+first.name+' Nr. 1');
+
+ // Positionen: in n1-Modus soll Nr. 1 im Schnitt vor Nr. 2 landen
+ let ahead=0, n=0, yields=0, waits=0, tc=0;
+ for(const mode of ['n1','equal']){
+   state.hier={mode, first:1}; let a=0, cnt=0, crash=0;
+   for(let r=0;r<7;r++){ startWeekend(); initRace(); race.cars.forEach(c=>{c.auto=true;});
+     let g=0; while(!race.done&&g++<300000) step(0.1);
+     if(mode==='n1'){ yields+=race.log.filter(l=>/lässt Nr\. 1/.test(l.text)).length; waits+=race.log.filter(l=>/Nr\. 1 stoppt zuerst/.test(l.text)).length; }
+     crash+=race.log.filter(l=>/Crash|Kontakt/.test(l.text)&&race.cars.filter(c=>c.isP).every(c=>l.text.includes(lastName(c.d.name)))).length;
+     const o=raceOrder(), me=o.filter(c=>c.isP); if(me.length===2){cnt++; if(me[0].d.id===lineup(state.teamId)[1].id) a++;}
+     ui.screen='race'; finishRace(); }
+   out.push('     '+mode+': Fahrer 2 vor Fahrer 1 in '+a+'/'+cnt+' Rennen · Teamkollisionen '+crash);
+ }
+ out.push('     Platz machen: '+yields+' · Nr. 2 wartet mit Stopp: '+waits);
+ ok(placeMoney(10,20)>placeMoney(11,20)*1.5,'Punkteränge: P10 '+fmtMoney(placeMoney(10,20))+' vs P11 '+fmtMoney(placeMoney(11,20))+' · P1 '+fmtMoney(placeMoney(1,20)));
+ ok(MODE_W.push===1.3,'Push-Verschleiß 1,3×');
+}catch(e){out.push('EXC '+e.message+'\n'+e.stack);}
+out.push('ERRS '+JSON.stringify(window.__errs));document.getElementById('out').textContent=out.join('\n');document.getElementById('app').remove();
+</script></body></html>

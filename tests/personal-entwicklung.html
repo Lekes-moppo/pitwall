@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [];
+const ok = (cond, msg) => out.push((cond ? 'OK   ' : 'FAIL ') + msg);
+try {
+  localStorage.removeItem(SAVE_KEY);
+  newGame('halcyon');
+  ok(state.staff.every(x => x.pot >= x.rating && x.exp >= 0 && x.r0 === x.rating), 'Alle Mitarbeiter haben Potenzial/Erfahrung');
+  // Kohorten merken
+  const snap = state.staff.map(x => ({ id: x.id, age: x.age, r: x.rating, pot: x.pot, emp: !!x.teamId }));
+  let notesUp = 0;
+  for (let season = 0; season < 3; season++) {
+    for (let r = 0; r < state.calendar.length; r++) {
+      state.round = r; startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; });
+      while (!race.done) step(0.1);
+      finishRace();
+      if (ui.result && ui.result.notes) notesUp += ui.result.notes.filter(n => n.includes('dazugelernt')).length;
+    }
+    state.drivers.concat(state.staff).filter(x => x.teamId === state.teamId).forEach(x => x.contract = state.season + 2);
+    newSeason();
+  }
+  const groups = { 'jung (<38)': a => a < 38, 'mittel (38–51)': a => a >= 38 && a < 52, 'alt (52+)': a => a >= 52 };
+  for (const g in groups) {
+    const xs = snap.filter(s => s.emp && groups[g](s.age)).map(s => ({ s, x: state.staff.find(y => y.id === s.id) })).filter(o => o.x && !o.x.retired);
+    const d = xs.reduce((a, o) => a + (o.x.rating - o.s.r), 0) / Math.max(1, xs.length);
+    out.push('     ' + g + ': n=' + xs.length + ', Ø Änderung nach 3 Saisons ' + fmtSigned(d, 1));
+  }
+  const yng = snap.filter(s => s.emp && s.age < 38).map(s => state.staff.find(y => y.id === s.id)).filter(Boolean);
+  const old = snap.filter(s => s.emp && s.age >= 55).map(s => state.staff.find(y => y.id === s.id)).filter(Boolean);
+  const avg = (a, f) => a.reduce((s, x) => s + f(x), 0) / Math.max(1, a.length);
+  ok(avg(yng, x => x.rating) - avg(snap.filter(s => s.emp && s.age < 38), s => s.r) > 1, 'Junge werden besser');
+  ok(avg(old, x => x.rating) < avg(snap.filter(s => s.emp && s.age >= 55), s => s.r), 'Ältere bauen ab');
+  ok(state.staff.every(x => x.rating <= 97 && x.rating >= 30 && x.rating <= Math.max(x.pot, x.rating)), 'Ratings im Rahmen');
+  out.push('     Lern-Meldungen (eigenes Team) in 3 Saisons: ' + notesUp);
+  out.push('     News: ' + state.news.filter(n => n.txt.includes('Winter')).map(n => n.txt).slice(0, 2).join(' | '));
+  // Migration alter Spielstand
+  const old3 = JSON.parse(JSON.stringify(state)); old3.v = 3; old3.staff.forEach(x => { delete x.pot; delete x.exp; delete x.r0; });
+  const m = migrate(old3); ok(m.v >= 5 && m.staff.every(x => x.pot != null), 'Migration v3→v4');
+  // UI
+  ui.tab = 'team'; show('hq');
+  ok(document.querySelectorAll('.sdev').length >= 3, 'Team-Reiter zeigt Entwicklung (' + document.querySelectorAll('.sdev').length + ')');
+  out.push('     ' + document.querySelector('.sdev').textContent);
+  ui.tab = 'market'; ui.mkt = 'eng'; show('hq'); ok(document.querySelector('.mrow small').textContent.includes('★') || document.querySelector('.mrow small').textContent.includes('☆'), 'Markt zeigt Potenzial');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove();
+</script></body></html>

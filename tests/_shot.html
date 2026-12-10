@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Bildschirmfotos einzelner Spielszenen. Aufruf über shot.ps1, z. B.:  .\shot.ps1 race pit weekend
+     Szenen: start, home, team, market, talent, dev, office, stand, weekend, quali, grid, race, rain, pit, result, season -->
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../style.css"></head>
+<style>html,body{width:390px;overflow:hidden} #app{max-width:390px;margin:0} .toast{display:none} *{animation:none !important}</style>
+<body><div id="app"></div><div id="toast" class="toast"></div>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const s = location.hash.slice(1) || 'start';
+localStorage.removeItem(SAVE_KEY);
+newGame('de4', 'de');   // Liga der ersten Stufe – dort startet jede Karriere
+const race0 = (plan, steps) => { startWeekend(); state.weekend.plan = plan || []; finishQuali(); ACT.startrace(); race.lights = null; race.paused = true; for (let i = 0; i < (steps || 1500); i++) step(0.1); updateLights(); updateRaceUI(); drawRace(); };
+if (s === 'start') show('start');
+else if (['home', 'team', 'market', 'talent', 'dev', 'office', 'stand'].includes(s)) { ui.tab = s; show('hq'); }
+else if (s === 'weekend') { startWeekend(); ui.wkStep = 'info'; show('weekend'); }
+else if (s === 'quali') { startWeekend(); ACT.wkstep({ v: 'quali' }); ACT.qout({ id: playerDrivers()[0].id }); qTick(200); ui.qPause = true; refreshWeekend(); }
+else if (s === 'grid') { startWeekend(); finishQuali(); ui.wkStep = 'grid'; show('weekend'); }
+else if (s === 'race') race0();
+else if (s === 'rain') race0([{ s: 0, e: 30, i: 0.85 }], 900);
+else if (s === 'pit') { race0(); ACT.pitmenu({ i: '0' }); }
+else if (s === 'result') { race0([], 1); while (!race.done) step(0.2); ACT.finish(); }
+else if (s === 'season') { state.round = state.calendar.length; show('season'); }
+</script></body></html>

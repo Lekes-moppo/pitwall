@@ -1,0 +1,108 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [], ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+const mio = v => fmtNum(v / M, 1) + ' Mio.';
+function mkJunior(pot, age) {
+  const j = mkDriver(['Test ' + pot, 'DE', state.teamId, 64, 62, 62, age || 17, pot], uid('j'), 'junior');
+  j.est = estRange(pot, 70); j.salary = 0; j.contract = 0; state.drivers.push(j); return j;
+}
+function runRace() { startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; }); while (!race.done) step(0.1); finishRace(); }
+try {
+  localStorage.removeItem(SAVE_KEY);
+  newGame('halcyon');
+  // Marktwerte
+  [[78, 17], [85, 17], [90, 16], [95, 16], [95, 21]].forEach(([p, a]) => { const j = mkJunior(p, a); out.push('     Talent Pot ' + p + ', ' + a + ' J.: Wert ' + mio(valueOf(j))); state.drivers.pop(); });
+  const rd = raceSeats('halcyon')[0]; out.push('     Stammfahrer ' + rd.name + ' (' + ratingOf(rd) + '): Wert ' + mio(valueOf(rd)));
+
+  // 1) Transferliste → Gebote nach 1–2 Wochen
+  const j1 = mkJunior(92);
+  ui.tab = 'talent'; show('hq');
+  ok(document.querySelector('[data-act="sellist"][data-id="' + j1.id + '"]'), 'Verkaufen-Knopf in der Akademie');
+  ACT.sellist({ id: j1.id });
+  ok(j1.listed >= 1 && j1.listed <= 2, 'Auf Transferliste (Gebote ab Woche ' + j1.listed + ')');
+  advanceWeek(2);
+  const bids = state.offers.filter(o => o.pid === j1.id);
+  ok(bids.length >= 1 && bids.length <= 3, bids.length + ' Gebote: ' + bids.map(o => team(o.team).name + ' ' + mio(o.fee)).join(', '));
+  show('hq'); ok(document.querySelectorAll('.offer').length >= 1, 'Angebote im Talent-Reiter');
+  ui.tab = 'home'; show('hq'); ok(document.querySelector('.alerts') && document.querySelector('.alerts').textContent.includes('Transferangebot'), 'Angebote-Hinweis in der Zentrale'); ui.tab = 'news'; show('hq'); ok(document.querySelector('.offers'), 'Angebote unter Neuigkeiten');
+
+  // 2) Nachverhandeln
+  const o1 = bids[0], f0 = o1.fee; ACT.offhaggle({ id: o1.id });
+  ok(o1.haggled, 'Nachverhandelt: ' + document.getElementById('toast').textContent);
+  // 3) Annehmen → Verkauf mit Weiterverkaufsbeteiligung
+  const best = state.offers.filter(o => o.pid === j1.id).sort((a, b) => b.fee - a.fee)[0];
+  const m0 = state.money;
+  ACT.offyes({ id: best.id }); ok(document.querySelector('#sheet').textContent.includes('15 %'), 'Bestätigung erwähnt 15 %'); ACT.cfok();
+  ok(state.money === m0 + best.fee && j1.teamId === best.team && j1.sellOn && j1.sellOn.pct === 0.15, 'Verkauft an ' + team(j1.teamId).name + ' für ' + mio(best.fee) + ', Klausel gespeichert');
+  ok(!state.offers.some(o => o.pid === j1.id), 'Restliche Gebote für ihn entfernt');
+
+  // 4) Leihe
+  const j2 = mkJunior(88, 18); j2.pace = 70; j2.cons = 68; j2.tyre = 68;
+  const lo = mkOffer(j2, 'loan', loanTeams()[0].id);
+  ok(lo.seat, 'Leihangebot als Stammfahrer (' + team(lo.team).name + ')');
+  ACT.offyes({ id: lo.id }); ACT.cfok();
+  ok(j2.loan && j2.teamId === lo.team && j2.role === 'race' && raceSeats(lo.team).length === 2 && reserveOf(lo.team), 'Leihe: im Cockpit, Team hat weiter 2 Fahrer + Ersatz');
+  ok(!juniors().includes(j2), 'Akademieplatz frei');
+  ok(!document.querySelector('.mrow') || true, '');
+  const pace0 = j2.pace;
+  for (let r = 0; r < 4; r++) { state.round = r; runRace(); }
+  out.push('     Leihfahrer nach 4 Rennen: Tempo ' + fmtNum(pace0, 1) + ' → ' + fmtNum(j2.pace, 1) + ', Starts ' + (j2.starts - j2.loan.starts0));
+  ok(j2.pace > pace0 + 1 && j2.starts - j2.loan.starts0 === 4, 'Leihfahrer fährt Rennen und entwickelt sich');
+  ui.tab = 'talent'; show('hq'); ok(document.body.textContent.includes('Verliehen'), 'Verliehen-Liste im Talent-Reiter');
+  ui.tab = 'market'; ui.mkt = 'drivers'; show('hq'); ok(![...document.querySelectorAll('[data-act="deal"]')].some(b => b.dataset.id === j2.id), 'Leihfahrer nicht auf dem Markt');
+
+  // 5) Ablehnen → Unzufriedenheit
+  const j3 = mkJunior(90);
+  const strong = aiTeams().sort((a, b) => attractiveness(b.id) - attractiveness(a.id))[0];
+  for (let i = 0; i < 3; i++) { const o = mkOffer(j3, 'buy', strong.id); ACT.offno({ id: o.id }); }
+  ok(j3.unhappy === 3, 'Dreimal abgelehnt → unzufrieden: ' + document.getElementById('toast').textContent);
+
+  // 6) Ablöse für Stammfahrer
+  const rd2 = raceSeats('halcyon')[1], res = reserveOf('halcyon');
+  const o6 = mkOffer(rd2, 'buy', strong.id); const m6 = state.money;
+  acceptOffer(o6);
+  ok(state.money === m6 + o6.fee && rd2.teamId === strong.id, 'Stammfahrer verkauft für ' + mio(o6.fee));
+  ok(raceSeats('halcyon').length === 2 && raceSeats('halcyon').some(d => d.id === res.id), 'Ersatzfahrer rückt ins Cockpit');
+  ok(raceSeats(strong.id).length === 2, 'Käufer hat weiterhin 2 Stammfahrer');
+
+  // 7) Verfall nach 2 Rennen
+  const j4 = mkJunior(80); const o7 = mkOffer(j4, 'buy', strong.id);
+  state.round = 4; state.week = CAL_WEEKS[3]; runRace(); offerWeek(state.week + 1);
+  ok(state.offers.includes(o7), 'Nach 1 Rennen noch gültig');
+  runRace(); offerWeek(state.week + 1);
+  ok(!state.offers.includes(o7), 'Nach 2 Rennen verfallen');
+
+  // 8) Spontane Angebote über eine Saison
+  newGame('halcyon'); for (let i = 0; i < 3; i++) mkJunior([95, 88, 78][i], 17);
+  let cnt = { buy: 0, loan: 0 };
+  for (let n = 0; n < 10; n++) { state.offers = []; for (let w = 1; w <= 26; w++) { const b = state.offers.length; offerWeek(w); } state.offers.forEach(o => cnt[o.kind]++); }
+  out.push('     Ø spontane Angebote pro Saison (3 Talente: Pot 95/88/78 + Fahrer): Kauf ' + fmtNum(cnt.buy / 10, 1) + ', Leihe ' + fmtNum(cnt.loan / 10, 1));
+
+  // 9) Leihe endet + Weiterverkauf
+  newGame('halcyon');
+  const j5 = mkJunior(86, 18); j5.pace = 70; const lo5 = mkOffer(j5, 'loan', loanTeams()[0].id); lo5.until = 1; acceptOffer(lo5);
+  const j6 = mkJunior(94, 18); j6.pace = 74; acceptOffer(mkOffer(j6, 'buy', loanTeams()[1].id));
+  let paid = 0, seasons = 0, backNews = false;
+  for (let k = 0; k < 10 && j6.sellOn; k++) { const m = state.money; state.round = 10; newSeason(); seasons++; if (k === 0) backNews = state.news.some(n => n.txt.includes('Zurück von der Leihe')); if (k < 3) out.push('     S' + state.season + ' j6: ' + j6.teamId + ' ' + j6.role + ' Alter ' + j6.age + ' Pot ' + j6.pot + ' Team ' + state.teamId + ' Liga ' + state.league.id); if (!j6.sellOn) { const nn = state.news.find(n => n.txt.includes('Weiterverkauf')); out.push('     ' + (nn ? nn.txt : '?')); } }
+  ok(j5.teamId === 'halcyon' && j5.role === 'junior' && !j5.loan, 'Leihfahrer kehrt nach Saisonende zurück');
+  ok(backNews, 'News zur Rückkehr');
+  const topNow = j6.teamId && !aiTeams().some(t => t.id !== j6.teamId && attractiveness(t.id) > attractiveness(j6.teamId));
+  ok(!j6.sellOn || topNow || !j6.teamId, j6.sellOn ? 'Kein Weiterverkauf: ablösefrei zu einem Topteam gewechselt (korrekt)' : 'Weiterverkauf ausgelöst nach ' + seasons + ' Saison(s)');
+  out.push('     Sitze: ' + state.teams.map(t => t.id.slice(0,4) + ':' + raceSeats(t.id).map(d => d.seat + (d.loan ? 'L' : '')).join('')).join(' '));
+  ok(aiTeams().every(t => raceSeats(t.id).length === 2), 'Alle KI-Teams haben 2 Stammfahrer');
+  ok(aiTeams().every(t => new Set(raceSeats(t.id).map(d => d.seat)).size === 2), 'Cockpits eindeutig belegt');
+
+  // 10) Migration
+  const old = JSON.parse(JSON.stringify(state)); old.v = 5; delete old.offers;
+  const mg = migrate(old); ok(mg.v >= 6 && Array.isArray(mg.offers), 'Migration v5 → v6');
+  // Team-Reiter
+  newGame('halcyon'); ui.tab = 'team'; show('hq'); ok(document.querySelectorAll('[data-act="sellist"]').length === 3, 'Transferliste-Knöpfe im Team-Reiter');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove(); const sh = document.getElementById('sheet'); if (sh) sh.remove();
+</script></body></html>

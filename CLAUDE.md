@@ -1,0 +1,31 @@
+# Pitwall – Rennstall-Manager (PWA)
+
+Eigenständiger, deutschsprachiger Rennstall-Manager als installierbare Web-App. Läuft über GitHub Pages, gespielt am Handy. Eigene Ideen – keine Inhalte, Namen oder Optik bestehender Spiele übernehmen.
+
+## Arbeitsweise
+- Mit dem Nutzer immer **auf Deutsch** sprechen. Alle Texte im Spiel sind deutsch.
+- Feedback kommt oft von Alois (Mitspieler). Wenn der Nutzer erst eine Einschätzung möchte, zuerst prüfen/messen und Vorschläge machen, **nichts ändern**, bis er zustimmt.
+- Bei jeder Änderung: `VERSION` in `game.js` **und** `CACHE` in `sw.js` um 1 erhöhen (gleiche Zahl).
+- Am Ende sagen, welche Dateien hochzuladen sind (meist `game.js` + `sw.js`, bei Stiländerungen auch `style.css`) und welche Versionsnummer auf dem Startbildschirm stehen muss. Der Nutzer lädt die Dateien selbst auf GitHub hoch.
+- Der Ordner `tests/` wird nicht hochgeladen.
+
+## Dateien
+- `game.js` – das ganze Spiel (Daten, Simulation, Anzeige). Abschnitte sind mit `/* ---------- Titel ---------- */` markiert: Spieldaten, Ligen, Streckengeometrie, Spielstand, Personal, Transfers, Teamführung, Wetter, Rundenzeit-Modell, Setup & Qualifying, Rennsimulation, Boxengasse, KI-Strategie, Renn-Ansicht, Menüs, Bildschirme, Eigenschaften, Gesichter, Stimmung, Verhandlungen, Navigation.
+- `style.css` – alle Stile. `index.html`, `manifest.webmanifest`, `icons/` – App-Hülle.
+- `sw.js` – Service Worker (lädt zuerst aus dem Netz, offline aus dem Cache).
+- Spielstand: `localStorage['pitwall-save-v1']`. Ältere Stände werden in `migrate()` und `ensureMgmt()` aktualisiert – neue Felder dort mit Standardwert ergänzen.
+
+## Wichtige Bausteine in game.js
+- Aktionen der Knöpfe: `data-act="name"` → `ACT.name(dataset)`.
+- Bildschirme: `R_SCREENS` (start, leagues, teams, hq, weekend, quali, race, …), Reiter der Zentrale: `HQ_TABS`. Anzeigen mit `show(name)`.
+- Rennen: `initRace()`, `step(dt)` (Physik, Überholen, Wetter), `lapTime(c)`, `wearRate(c)`, `aiDecide(c)`, `finishRace()` (Geld, Laune, Verletzungen, Zufallsereignisse).
+- Qualifying live: `qInit`, `qTick`, `qGo`, `qAbort`, `finishQuali`.
+- Kamera: nur Gesten (`attachCamGestures`), Werte in `ui.camFree`.
+- Ligen: Stufe 1–5, Leistungs-Verschiebung `lvlOff()`, Geld-Faktor `eco()`.
+
+## Tests
+Echte Spiel-Tests laufen im unsichtbaren Edge-Browser (PowerShell):
+- `tests\run.ps1` – alle Tests · `tests\run.ps1 rennen ligen` – einzelne · `-Detail` zeigt alle Ausgaben.
+- `tests\shot.ps1 race pit weekend` – Bildschirmfotos (390×844) nach `tests\shots\`, Szenen siehe `tests\_shot.html`.
+- Neuer Test: eine `tests\name.html` nach dem Muster der vorhandenen anlegen. Sie lädt `../game.js` mit `window.__PITWALL_TEST = true` (schaltet Zufallsereignisse ab), schreibt Zeilen `OK …` / `FAIL …` in `<pre id="out">` und am Ende `ERRS [...]` mit den JS-Fehlern.
+- `quali-live` scheitert selten zufällig an der Uhr – einfach noch einmal laufen lassen.

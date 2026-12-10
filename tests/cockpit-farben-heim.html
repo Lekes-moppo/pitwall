@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head><body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.confirm = () => true; window.__PITWALL_TEST = true; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script src="../game.js"></script>
+<script>
+const out = []; const ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+try {
+  // 1 Jugendfahrer ins freie Cockpit
+  newGame('de5', 'de');
+  const seats = raceSeats(state.teamId); const gone = seats[1]; gone.teamId = null; gone.role = 'free';
+  const j = mkFreeDriver(); j.teamId = state.teamId; j.role = 'junior'; j.age = 18; state.drivers.push(j);
+  ok(freeSeat() === 1, 'freies Cockpit erkannt');
+  ui.tab = 'talent'; show('hq'); ok(document.querySelector('[data-act="jseat"]'), 'Button "Ins freie Cockpit"');
+  ACT.jseat({ id: j.id }); ACT.cfok && ACT.cfok();
+  ok(j.role === 'race' && j.seat === 1 && raceSeats(state.teamId).length === 2, 'Talent sitzt im Cockpit');
+  // 3 Markt-Filter
+  ui.tab = 'market'; ACT.mkt({ v: 'staff' }); ACT.mktrole({ v: 'pit' });
+  const roles = [...document.querySelectorAll('.mrow small')].map(x => x.textContent).join(' ');
+  ok(document.querySelectorAll('[data-act="mktrole"]').length === 4 && !roles.includes('Chefscout') && !roles.includes('Technischer Direktor'), 'Personal nach Rolle gefiltert');
+  ACT.mktrole({ v: '' });
+  // 6 Farben eindeutig
+  for (const [tid, lg] of [['tundra', 'world'], ['de4', 'de']]) { newGame(tid, lg); const cs = state.teams.map(t => t.color); ok(new Set(cs).size === cs.length, lg + ': Farben eindeutig'); }
+  newGame('de4', 'de'); playerTeam().color = state.teams.find(t => t.id !== state.teamId).color; uniqueColors();
+  ok(new Set(state.teams.map(t => t.color)).size === 10 && state.teams.filter(t => t.color === playerTeam().color).length === 1, 'Kollision mit eigener Farbe aufgelöst');
+  joinLeague('neu', 1); ok(state.teams.filter(t => t.color === playerTeam().color).length === 1 && new Set(state.teams.map(t => t.color)).size === 10, 'nach Aufstieg: Farbe einmalig');
+  // 8 Fahrerpaarungen
+  let clear = 0, same = 0; for (let k = 0; k < 10; k++) { const L = genLeague('de', false); L.teams.forEach(t => { const ds = L.drivers.filter(d => d.teamId === t.id && d.role === 'race'); const g = Math.abs(ds[0].pace - ds[1].pace); if (g >= 3) clear++; else if (g <= 1) same++; }); }
+  out.push('     Paarungen (100 Teams): klare 1/2 (≥3) ' + clear + ' · gleich (≤1) ' + same);
+  // 7 Heimrennen
+  newGame('de4', 'de'); const me = playerDrivers()[0]; me.nat = 'DE'; state.round = state.calendar.findIndex(c => isHome(me, TRACKS[c.track])); const tr0 = curTrack();
+  ok(isHome(me, tr0), 'Heimrennen erkannt (' + tr0.country + ')');
+  startWeekend(); ui.wkStep = 'info'; show('weekend'); ok(document.querySelector('.hqmain').textContent.includes('Heimrennen'), 'Notiz vor dem Rennen');
+  // 2,4,5,9 im Rennen
+  let pens = 0, dts = 0, served = 0, races = 0, longMsg = [];
+  for (let k = 0; k < 5; k++) {
+    newGame('de4', 'de'); state.round = k; startWeekend(); finishQuali(); initRace(); ui.follow = -1; show('race'); race.lights = null;
+    race.cars.forEach(c => { if (c.isP) c.auto = true; });
+    while (!race.done) step(0.1);
+    races++; race.log.forEach(l => { if (l.text.includes('Strafe:')) pens++; if (l.text.includes('Durchfahrtsstrafe')) dts++; if (l.text.includes('sitzt')) served++; if (l.text.length > 48) longMsg.push(l.text); });
+    updateRaceUI();
+  }
+  out.push('     Strafen/Rennen ' + fmtNum(pens / races, 1) + ' · Durchfahrten gesamt ' + dts);
+  ok(longMsg.length === 0, 'Ticker-Texte kurz' + (longMsg.length ? ': ' + [...new Set(longMsg)].slice(0, 4).join(' | ') : ''));
+  ok(!$('#cst0'), 'Stint-Zeile nicht mehr im Rennbildschirm (jetzt im Box-Menü)');
+  ok(!$('#tower').textContent.includes('Spitze'), 'Turm ohne "Spitze"');
+  const rd = [...document.querySelectorAll('#tower .g')].map(x => x.textContent); out.push('     Turm: ' + rd.join(' '));
+  ok([...document.querySelectorAll('#tower .g')].every(x => x.offsetWidth === 38), 'feste Spaltenbreite');
+  // 2 keine Haltbarkeit
+  newGame('de4', 'de'); startWeekend(); finishQuali(); ui.wkStep = 'grid'; show('weekend'); ok(!/≈ \d+ Rd/.test(document.querySelector('.hqmain').textContent), 'keine Haltbarkeit vor dem Rennen');
+  initRace(); show('race'); ACT.pitmenu({ i: '0' }); ok(!/~\d+ Rd/.test($('#sheet').textContent), 'keine Haltbarkeit in der Box');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+</script></body></html>

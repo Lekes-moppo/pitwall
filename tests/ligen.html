@@ -1,0 +1,101 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.confirm = () => true; window.__PITWALL_TEST = true; window.alert = () => {}; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script src="../game.js"></script>
+<script>
+const out = [], ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+const avg = (a, f) => a.reduce((s, x) => s + f(x), 0) / Math.max(1, a.length);
+function runRace() { startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; }); while (!race.done) step(0.1); finishRace(); }
+function seats() { return state.teams.every(t => raceSeats(t.id).length === 2 || t.id === state.teamId); }
+try {
+  localStorage.removeItem(SAVE_KEY);
+  ok(TRACKS.length === 10 + 116, 'Strecken: ' + TRACKS.length);
+  // ---- alle Ligen
+  for (const id of LEAGUE_ORDER) {
+    const lg = LEAGUES[id];
+    const lay = lg.tracks.map(i => TRACKS[i].pts.map(p => p.join(',')).join(';'));
+    const geoOk = lg.tracks.every(i => { const g = trackGeo(TRACKS[i]); return g.pts.length > 100 && g.v.every(isFinite); });
+    newGame(id === 'world' ? 'halcyon' : id + '6', id);
+    runRace();
+    const t = state.teams;
+    out.push('     ' + ('Stufe ' + lg.tier + ' ' + lg.name).padEnd(40) + ' Auto Ø ' + fmtNum(avg(t, x => ovr(x.car)), 1) + ' · Fahrer Ø ' + fmtNum(avg(state.drivers.filter(d => d.role === 'race'), d => d.pace), 1) + ' · Budget ' + fmtNum(avg(t, x => x.sponsor) / M, 2) + ' Mio. · Motor ' + makerName(playerTeam().eng.sup));
+    ok(t.length === 10 && seats() && new Set(lay).size === 16 && geoOk && lg.tracks.length === 16, lg.name + ': 10 Teams, 16 verschiedene Strecken, Rennen gefahren');
+  }
+  // ---- Startablauf in der UI
+  state = null; show('start');
+  ACT.newgame(); if (document.getElementById('sheet')) ACT.cfok(); ok(ui.screen === 'leagues' && document.querySelectorAll('[data-act="leaguenew"]').length === 3, 'Ligawahl zeigt 3 Ligen der Stufe 1');
+  ACT.leaguenew({ id: 'de' });
+  ok(ui.screen === 'teams' && document.querySelectorAll('[data-act="pickteam"]').length === 10 && document.querySelector('.owncard'), 'Teamwahl: 10 Teams + eigenes Team gründen');
+  document.getElementById('ownName').value = 'Leos Racing Team';
+  const freeCol = document.querySelector('.swatches .sw').dataset.v; ACT.owncolor({ v: freeCol }); ACT.owncreate();
+  const pT = playerTeam();
+  ok(state.teamId === 'own' && pT.name === 'Leos Racing Team' && pT.color === freeCol && new Set(state.teams.map(t => t.color)).size === state.teams.length && state.league.id === 'de', 'Eigenes Team gegründet in der Deutschland-Tour');
+  ok(state.academy.level === 0 && state.debt === 0 && !state.legacy && pT.rep === 22 && lineup('own').length === 2, 'Neuling: kein Jugendzentrum, kein Kredit, keine Altlast, Ruf 22, 2 Fahrer');
+  ok(document.querySelector('.hqhead').textContent.includes('Deutschland-Tour'), 'Kopfzeile zeigt Liga');
+  out.push('     Start-Budget ' + fmtMoney(state.money) + ' · Sponsor ' + fmtMoney(pT.sponsor) + '/Rennen · Facility-Preis Akademie ' + fmtMoney(facCost('academy', 0)) + ' · Aero-Upgrade ' + fmtMoney(partSpec('aero', PARTS.aero[0]).cost));
+  // eine Saison Wirtschaft in Liga 1
+  const m0 = state.money; for (let r = 0; r < 10; r++) runRace();
+  out.push('     Saison in Liga 1 (ohne Investitionen): Geld ' + fmtNum(m0 / M, 1) + ' → ' + fmtNum(state.money / M, 1) + ' Mio., P' + myPos());
+  ui.tab = 'office'; show('hq'); ok(document.body.textContent.includes('Stufe 1/5'), 'Büro zeigt Liga-Info');
+
+  // ---- Aufstieg
+  state.teams.forEach(t => t.pts = t.id === 'own' ? 300 : 10);
+  state.drivers.concat(state.staff).filter(x => x.teamId === 'own').forEach(x => x.contract = 5);
+  const myIds = state.drivers.filter(d => d.teamId === 'own').map(d => d.id).sort().join(), myStaff = state.staff.filter(x => x.teamId === 'own').length;
+  const carBefore = ovr(pT.car), avgBefore = avg(state.teams.filter(t => t.id !== 'own'), t => ovr(t.car));
+  state.board.conf = 80; state.review = null;
+  show('season');
+  const rv = seasonReview();
+  ok(rv.promo && document.querySelectorAll('[data-act="leaguepick"]').length === 6, 'Meister → 3 Aufstiegs-Ligen + 2 Ligen gleicher Stufe + Bleiben');
+  ACT.leaguepick({ id: 'nam' }); ok(document.querySelector('.lgcard.sel'), 'Liga ausgewählt');
+  ACT.newseason();
+  ok(state.league.id === 'nam' && state.league.tier === 2 && state.season === 2, 'Aufgestiegen in die Nordamerika-Serie');
+  ok(state.drivers.filter(d => d.teamId === 'own').map(d => d.id).sort().join() === myIds && state.staff.filter(x => x.teamId === 'own').length === myStaff, 'Fahrer, Talente und Personal mitgenommen');
+  const avgAfter = avg(state.teams.filter(t => t.id !== 'own'), t => ovr(t.car));
+  out.push('     Auto: ' + fmtNum(carBefore, 1) + ' (Liga Ø ' + fmtNum(avgBefore, 1) + ') → ' + fmtNum(ovr(pT.car), 1) + ' (Liga Ø ' + fmtNum(avgAfter, 1) + ') · Ruf ' + pT.rep + ' · Sponsor ' + fmtMoney(pT.sponsor) + ' · Rang Auto ' + carRank('own') + ' · Ziel ' + goalText(state.board.goal));
+  ok(state.teams.length === 10 && seats() && state.calendar.every(c => LEAGUES.nam.tracks.includes(c.track)), 'Neue Liga vollständig, neuer Kalender');
+  ok(makerIds().includes(pT.eng.sup) && pT.car.engine <= engCap(pT) + 0.01, 'Motor von ' + makerName(pT.eng.sup));
+  runRace(); ok(true, 'Rennen in der neuen Liga');
+
+  // ---- Abstieg
+  state.round = 10; state.teams.forEach(t => t.pts = t.id === 'own' ? 0 : 50); state.board.conf = 80; state.review = null;
+  show('season'); const rv2 = seasonReview();
+  ok(rv2.releg && document.querySelector('[data-act="newseason"]').disabled, 'Letzter → Abstieg, Weiter erst nach Wahl');
+  ACT.leaguepick({ id: 'uk' }); ACT.newseason();
+  ok(state.league.id === 'uk' && state.league.tier === 1 && seats(), 'Abgestiegen in die Britische Clubserie');
+
+  // ---- Durchmarsch bis zur Weltliga und zurück
+  const path = ['eur', 'atl', 'world'];
+  state.round = 10; state.teams.forEach(t => t.pts = t.id === 'own' ? 300 : 10); state.review = null; state.board.conf = 80;
+  seasonReview().leagueTo = 'seu'; newSeason();
+  for (const id of path) { state.round = 10; state.teams.forEach(t => t.pts = t.id === 'own' ? 300 : 10); state.review = null; state.board.conf = 80; seasonReview().leagueTo = id; newSeason(); }
+  ok(state.league.id === 'world' && state.teams.some(t => t.id === 'vanta') && !state.teams.some(t => t.id === 'tundra') && seats(), 'In der Weltliga angekommen (ersetzt Tundra)');
+  const names = state.drivers.filter(d => d.teamId).map(d => d.name); ok(new Set(names).size === names.length, 'Keine doppelten Fahrer');
+  ok(state.makers === null && isWorks(team('vanta')) && makerIds().includes(playerTeam().eng.sup), 'Weltliga: Werksteams als Hersteller');
+  runRace(); ok(true, 'Rennen in der Weltliga');
+  state.round = 10; state.teams.forEach(t => t.pts = t.id === 'own' ? 0 : 50); state.review = null; state.board.conf = 80;
+  ok(seasonReview().releg, 'Auch aus der Weltliga kann man absteigen');
+  seasonReview().leagueTo = 'ost'; newSeason(); ok(state.league.id === 'ost' && seats(), 'Abstieg in die Ost-Liga');
+  ok(state.history.length >= 6 && state.history.every(h => h.league), 'Historie mit Ligen');
+  // Wechsel innerhalb der Stufe nach einer normalen Saison
+  state.round = 10; const rival = state.teams.find(t => t.id !== 'own'); state.teams.forEach(t => t.pts = t.id === 'own' ? 100 : (t === rival ? 300 : 50)); state.review = null; state.board.conf = 80;
+  const rvL = seasonReview(); show('season');
+  const lat = [...document.querySelectorAll('[data-act="leaguepick"]')].map(b => b.dataset.id).filter(Boolean);
+  ok(!rvL.promo && !rvL.releg && lat.length === 1 && LEAGUES[lat[0]].tier === 4, 'Normale Saison: Wechsel in andere Liga gleicher Stufe angeboten (' + lat.join() + ')');
+  const carRel = ovr(playerTeam().car) - avg(state.teams.filter(t => t.id !== 'own'), t => ovr(t.car));
+  ACT.leaguepick({ id: lat[0] }); ACT.newseason();
+  const carRel2 = ovr(playerTeam().car) - avg(state.teams.filter(t => t.id !== 'own'), t => ovr(t.car));
+  ok(state.league.id === lat[0] && seats() && Math.abs(carRel - carRel2) < 1.5, 'Gewechselt, Auto-Stärke relativ gleich (' + fmtNum(carRel, 1) + ' → ' + fmtNum(carRel2, 1) + ')');
+  // ---- Bleiben trotz Titel
+  state.round = 10; state.teams.forEach(t => t.pts = t.id === 'own' ? 300 : 10); state.review = null; state.board.conf = 80;
+  const stay = state.league.id; seasonReview(); newSeason(); ok(state.league.id === stay, 'Meister kann auch in seiner Liga bleiben');
+  // ---- alter Spielstand
+  newGame('halcyon'); const o = JSON.parse(JSON.stringify(state)); delete o.league; delete o.makers; o.v = 8;
+  state = migrate(o); ensureMgmt(); ok(state.league.id === 'world' && state.v >= 9, 'Alter Spielstand = Weltliga');
+  ui.tab = 'home'; show('hq'); ok(document.querySelector('.hqhead').textContent.includes('Weltliga'), 'Kopfzeile: Weltliga');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove(); const sh = document.getElementById('sheet'); if (sh) sh.remove();
+</script></body></html>

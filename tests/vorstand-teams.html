@@ -1,0 +1,126 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [], ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+const mio = v => fmtNum(v / M, 1);
+function runRace() { startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; }); while (!race.done) step(0.1); finishRace(); }
+function season() { for (let r = state.round; r < state.calendar.length; r++) runRace(); }
+try {
+  localStorage.removeItem(SAVE_KEY);
+  // ---- Startsituationen
+  newGame('tundra');
+  ok(state.debt === 24 * M && playerTeam().rep === 30 && playerTeam().eng.sup === 'argent' && !state.legacy, 'Tundra: 24 Mio. Kredit, Ruf 30, Argent-Kunde');
+  ok(state.board.goal === 9 && state.sponsors.length === 2 && state.spOffers.length === 4, 'Ziel P9, 2 Sponsoren + 4 Angebote');
+  newGame('vanta');
+  const L = state.legacy, star = drv(L.pid);
+  ok(L.k === 'oldstar' && star.contract === 3 && star.salary > drvSalary(star) * 1.5, 'Vanta-Altlast: ' + star.name + ' (' + star.age + ') bis S3 für ' + fmtMoney(star.salary));
+  ok(isWorks(playerTeam()) && customersOf('vanta').length === 2, 'Vanta Werksteam mit ' + customersOf('vanta').map(t => t.name).join(', '));
+  ok(state.board.goal === 1, 'Vanta-Ziel: ' + goalText(state.board.goal));
+
+  // ---- Wirtschaft über eine Saison
+  for (const tid of ['tundra', 'halcyon', 'vanta']) {
+    newGame(tid); const m0 = state.money, r0 = playerTeam().rep, c0 = state.board.conf;
+    season();
+    const L2 = ui.result.lines.map(l => l[0]).join(', ');
+    out.push('     ' + tid + ': Geld ' + mio(m0) + ' → ' + mio(state.money) + ' Mio. · Ruf ' + r0 + ' → ' + Math.round(playerTeam().rep) + ' · Vertrauen ' + c0 + ' → ' + Math.round(state.board.conf) + ' · P' + myPos() + ' (Ziel P' + state.board.goal + ')');
+    if (tid === 'tundra') out.push('     Posten: ' + L2);
+  }
+
+  // ---- Motor
+  newGame('halcyon'); const t = playerTeam();
+  ok(!isWorks(t) && engFee(t) > 0, 'Halcyon Kunde von Nordlicht, Gebühr ' + fmtMoney(engFee(t)) + ', max ' + Math.round(engCap(t)));
+  t.car.engine = engCap(t); state.money = 200 * M;
+  ui.tab = 'dev'; show('hq');
+  ok(engCapped() && document.querySelector('[data-act="build"][data-a="engine"]').disabled, 'Motor am Limit: Bauen gesperrt');
+  ACT.build({ a: 'engine', p: 'engine' }); ok(!state.projects.length, 'Build-Aktion blockiert');
+  ok(document.querySelector('[data-act="engpartner"]').disabled, 'Werkspartner erst ab Ruf 60');
+  t.rep = 65; ACT.engpartner(); ACT.cfok();
+  ok(t.eng.partner && engCap(t) === team('nordlicht').car.engine && !engCapped(), 'Werkspartner: volle Spezifikation');
+  const ne0 = t.car.engine; for (let i = 0; i < 3; i++) runRace();
+  out.push('     Werkspartner-Motor nach 3 Rennen: ' + fmtNum(ne0, 1) + ' → ' + fmtNum(t.car.engine, 1) + ' (Nordlicht ' + fmtNum(team('nordlicht').car.engine, 1) + ')');
+  ui.tab = 'dev'; show('hq'); ok(document.querySelector('[data-act="engown"]').disabled && facLvl('factory') < 3, 'Eigener Motor braucht Produktionshalle 3');
+  state.fac.factory = 3; ACT.engown(); ACT.cfok();
+  ok(state.engProj && state.engProj.done - state.engProj.start >= 22, 'Motorprojekt läuft');
+  const e1 = t.car.engine; advanceWeek(state.engProj.done);
+  ok(isWorks(t) && t.car.engine < e1 && engFee(t) === 0, 'Eigener Motor: Werksteam, Motor ' + fmtNum(e1, 1) + ' → ' + fmtNum(t.car.engine, 1));
+  // Lieferantenwechsel
+  newGame('kestrel'); playerTeam().rep = 70; ACT.engnext({ v: 'vanta' }); state.round = 10;
+  newSeason(); ok(playerTeam().eng.sup === 'vanta' && playerTeam().car.engine <= engCap(playerTeam()), 'Lieferantenwechsel zu Vanta zur neuen Saison');
+
+  // ---- Investor
+  newGame('falcone');
+  state.inv.offer = { t: 'pts', name: 'Test Capital', amt: 10 * M, n: 99, races: 2, pen: 1.3 };
+  let m = state.money; ACT.invyes(); ACT.cfok();
+  ok(state.money === m + 10 * M && state.inv.deals.length === 1, 'Investor-Deal angenommen');
+  m = state.money; const conf0 = state.board.conf;
+  runRace(); runRace();
+  ok(!state.inv.deals.length && state.money < m, 'Ziel verfehlt → Rückzahlung 130 % (' + state.news.find(n => n.txt.includes('geplatzt')) + ')');
+  // Schützling
+  newGame('falcone'); const f = mkFreeDriver(); f.salary = 0;
+  state.inv.offer = { t: 'drv', name: 'Kessler', amt: 9 * M, pen: 1.5, drv: f, dname: f.name };
+  ACT.invyes(); ACT.cfok();
+  ok(raceSeats('falcone').some(d => d.protege) && reserveOf('falcone') && raceSeats('falcone').length === 2, 'Schützling im Cockpit, Verdrängter wird Ersatz');
+  runRace(); ok(state.inv.deals.length === 1, 'Deal läuft weiter, solange er fährt');
+  const prot = raceSeats('falcone').find(d => d.protege), res = reserveOf('falcone');
+  ACT.promote ? 0 : 0; prot.role = 'reserve'; res.role = 'race'; res.seat = prot.seat; prot.seat = undefined;
+  m = state.money; runRace(); ok(!state.inv.deals.length && state.money < m, 'Abgesetzt → Deal geplatzt');
+  // Anteil
+  newGame('falcone'); state.inv.offer = { t: 'share', name: 'Monarch', amt: 10 * M, until: 2 }; ACT.invyes(); ACT.cfok(); runRace();
+  ok(ui.result.lines.some(l => l[0] === 'Investor-Anteil'), 'Anteil wird pro Rennen abgezogen');
+
+  // ---- Sponsoren
+  newGame('orion'); const o = state.spOffers[0]; ACT.spsign({ id: o.id });
+  ok(state.sponsors.length === 3 && !state.spOffers.includes(o), 'Sponsor unterschrieben');
+  runRace(); ok(state.sponsors.filter(s => s.g.t !== 'season').every(s => s.last === true || s.last === false), 'Sponsorziele ausgewertet: ' + state.sponsors.map(s => s.name + ' (' + spGoal(s.g) + ') ' + (s.last == null ? '–' : s.last ? '✅' : '❌')).join(' · '));
+
+  // ---- Altlasten
+  newGame('halcyon'); ok(state.legacy.k === 'strike', 'Halcyon: Boxencrew-Streit');
+  startWeekend(); initRace(); const pc = race.cars.find(c => c.isP); ok(pc.pitR === staffR('halcyon', 'pit') - 18, 'Boxencrew langsamer (' + pc.pitR + ')');
+  ACT.legpay(); ok(!state.legacy, 'Prämie gezahlt → Streit beigelegt');
+  newGame('orion'); ok(state.legacy.k === 'unrel', 'Orion: unzuverlässige Technik');
+  state.money = 50 * M; ACT.build({ a: 'rel', p: 'rel' }); advanceWeek(state.projects[0].done); ok(!state.legacy, 'Zuverlässigkeits-Bauteil behebt Altlast');
+
+  // ---- Ruf & Talente
+  newGame('tundra'); let refused = 0, n = 0;
+  for (let i = 0; i < 40; i++) { const p = mkProspect('eu', 90); p.est = { lo: 90, hi: 96, w: 6 }; p.fee = 0; state.scouting.reports = [p]; state.academy.level = 5; state.drivers = state.drivers.filter(d => d.role !== 'junior'); ACT.sign({ id: p.id }); n++; if (p.refused) refused++; }
+  out.push('     Tundra (Ruf 30): Top-Talent sagt ab in ' + refused + '/' + n + ' Fällen');
+  ok(refused > 0, 'Top-Talente sagen kleinen Teams auch mal ab');
+  ok(attractiveness('vanta') - attractiveness('tundra') > ovr(team('vanta').car) - ovr(team('tundra').car), 'Ruf vergrößert Abstand in der Attraktivität');
+
+  // ---- Vorstand: Entlassung & Jobwechsel
+  newGame('vanta'); state.round = 10; state.board.conf = 30;
+  state.teams.forEach(t => t.pts = t.id === 'vanta' ? 0 : 50);
+  const rv = seasonReview();
+  ok(rv.fired && rv.offers.length >= 1, 'Vanta auf P' + rv.pos + ' → entlassen, Angebote: ' + rv.offers.map(id => team(id).name).join(', '));
+  show('season'); ok(!document.querySelector('[data-act="newseason"]') && document.querySelectorAll('[data-act="jobtake"]').length === rv.offers.length, 'Saisonende: nur Jobangebote, kein Weiter');
+  const nt = rv.offers[0]; ACT.jobtake({ id: nt }); ACT.cfok();
+  ok(state.teamId === nt && state.season === 2 && state.round === 0, 'Neuer Job bei ' + team(nt).name);
+  ok(state.teams.every(t => raceSeats(t.id).length === 2 || t.id === state.teamId), 'Alle KI-Teams vollständig');
+  ok(lineup(state.teamId).length === 2, 'Neues Team hat 2 Fahrer');
+  ok(state.history[0].teamId === 'vanta', 'Historie merkt altes Team');
+  runRace(); ok(true, 'Rennen mit neuem Team läuft');
+
+  // ---- Überleistung → Angebot
+  newGame('tundra'); state.round = 10; state.mgr = 70; state.teams.forEach(t => t.pts = t.id === 'tundra' ? 500 : 10);
+  let gotOffer = false; for (let i = 0; i < 10 && !gotOffer; i++) { state.review = null; gotOffer = seasonReview().offers.length > 0 && !seasonReview().fired; }
+  ok(gotOffer, 'Starke Saison mit Außenseiter → Angebote besserer Teams');
+
+  // ---- UI & Migration
+  newGame('brightwater'); state.inv.offer = { t: 'pos', name: 'Sterling', amt: 12 * M, n: 8, pen: 1.4 };
+  for (const tab of ['home', 'office', 'dev', 'talent', 'team', 'market', 'stand']) { ui.tab = tab; show('hq'); }
+  ok(document.querySelectorAll('.tabs button').length === 5 && document.querySelectorAll('.subtabs button').length === 2, '5 Reiter + Unterreiter');
+  ui.tab = 'office'; show('hq'); ok(document.body.textContent.includes('Vorstand') && document.body.textContent.includes('Sponsoren') && document.body.textContent.includes('Kreditrahmen'), 'Büro-Reiter vollständig');
+  ACT.repay({ v: '5' }); ok(state.debt === 13 * M, 'Tilgung 5 Mio.');
+  ACT.borrow(); ok(state.debt === 23 * M, 'Kredit aufgenommen');
+  ui.preview = genLeague('world', true); show('teams'); ok(document.body.textContent.includes('Werksteam') && document.body.textContent.includes('Altlast'), 'Teamauswahl zeigt Motor & Altlast');
+  const old = JSON.parse(JSON.stringify(state)); delete old.board; delete old.sponsors; delete old.inv; old.teams.forEach(t => { delete t.rep; delete t.eng; }); old.v = 7;
+  state = migrate(old); ensureMgmt(); ok(state.v >= 8 && state.board && state.sponsors.length === 2 && state.teams.every(t => t.eng && t.rep), 'Alter Spielstand → Teamführung ergänzt');
+  ui.tab = 'office'; show('hq'); runRace(); ok(true, 'Migrierter Stand spielbar');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove(); const sh = document.getElementById('sheet'); if (sh) sh.remove();
+</script></body></html>

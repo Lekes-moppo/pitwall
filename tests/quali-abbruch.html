@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head><body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.confirm = () => true; window.__PITWALL_TEST = true; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script src="../game.js"></script>
+<script>
+const out = []; const ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+try {
+  for (const [lbl, wait] of [['Gasse', 5], ['Aufwärmrunde', 60], ['schnelle Runde früh', 120], ['schnelle Runde spät', 180]]) {
+    newGame('de4', 'de'); startWeekend(); ACT.wkstep({ v: 'quali' }); ui.qPause = true;
+    const Q = state.weekend.quali, id = playerDrivers()[0].id, c = Q.cars[id];
+    ACT.qout({ id }); qTick(wait); const st0 = c.st;
+    updateQualiScreen(); const btn = $('#qgo0').textContent;
+    ACT.qout({ id }); const t0 = Q.t;
+    let prev = qCarPos(id, c, Q.t), maxJ = 0, g = 0;
+    while (c.st !== 'box' && g++ < 2000) { qTick(0.25); const p = qCarPos(id, c, Q.t) || qBoxPoint(state.teamId, 0); maxJ = Math.max(maxJ, Math.hypot(p[0] - prev[0], p[1] - prev[1])); prev = p; }
+    ok(c.st === 'box' && Q.runs[id].length === 0 && maxJ < 12, lbl + ' (' + st0 + ', Knopf „' + btn + '“): zurück in der Garage nach ' + fmtSec(Q.t - t0) + ', keine Zeit gewertet, größter Sprung ' + fmtNum(maxJ, 1) + ' px');
+  }
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+</script></body></html>

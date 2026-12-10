@@ -1,0 +1,50 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>
+window.__errs = [];
+window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));
+</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [];
+try {
+  localStorage.removeItem(SAVE_KEY);
+  newGame('halcyon');
+  const stats = { dnf: 0, sc: 0, wet: 0, pens: 0, stops: 0, races: 0 };
+  for (let s = 0; s < 2; s++) {
+    for (let r = 0; r < 10; r++) {
+      startWeekend();
+      initRace();
+      race.cars.forEach(c => { if (c.isP) c.auto = true; });
+      let g = 0; let scSeen = false;
+      while (!race.done && g++ < 300000) { step(0.1); if (race.sc.active) scSeen = true; }
+      if (!race.done) out.push('RACE NOT DONE ' + curTrack().name);
+      stats.races++; stats.ovt=(stats.ovt||0)+(race.overtakes||0); if (scSeen) stats.sc++; if (race.wasWet) stats.wet++;
+      race.cars.forEach(c => { if (c.dnf) stats.dnf++; stats.stops += c.stops; });
+      ui.screen = 'race';
+      finishRace();
+      const rr = ui.result.rows; stats.w = stats.w||{}; const wt=drv(rr[0].id).teamId; stats.w[wt]=(stats.w[wt]||0)+1; stats.pp=(stats.pp||[]); stats.pp.push(rr.filter(x=>x.isP).map(x=>x.pos).join('/'));
+      stats.pens += rr.filter(x => x.pen).length;
+      if (s === 0 && r < 3) out.push(ui.result.track + ': ' + rr.slice(0, 5).map(x => drv(x.id).short + ' ' + x.gap + ' [' + x.tyres + ']').join(' | ') + ' | time ' + fmtRaceTime(race.time));
+      // play: buy upgrades
+      for (const a of ['aero', 'engine', 'chassis']) { const part = PARTS[a][0]; const sp = partSpec(a, part); if (state.money > sp.cost + 3e6) ACT.build({ a, p: part[0] }); }
+      stats.money = (stats.money || []); stats.money.push(Math.round(state.money / 1e5) / 10);
+    }
+    out.push('Season ' + state.season + ' champ: ' + driverStandings()[0].name + ' ' + driverStandings()[0].pts + ' | teams: ' + teamStandings().map(t => t.id + ':' + t.pts).join(', '));
+    out.push('player money ' + fmtMoney(state.money) + ' car ' + JSON.stringify(playerTeam().car));
+    show('season');
+    newSeason();
+  }
+  out.push(JSON.stringify(stats));
+  // Render all screens
+  for (const t of ['home', 'team', 'market', 'talent', 'dev', 'stand']) { ui.tab = t; show('hq'); }
+  startWeekend(); show('weekend'); ACT.startrace();
+  for (let i = 0; i < 3000; i++) step(0.1);
+  updateRaceUI();
+  out.push('race UI ok, lap ' + document.getElementById('rLap').textContent);
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove();
+</script></body></html>

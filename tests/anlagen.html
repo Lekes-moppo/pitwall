@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [];
+const ok = (cond, msg) => out.push((cond ? 'OK   ' : 'FAIL ') + msg);
+const mio = v => fmtNum(v / M, 1) + ' Mio.';
+try {
+  localStorage.removeItem(SAVE_KEY);
+  // Wirtschaft: eine Saison ohne Ausgaben für jedes Team-Level
+  for (const tid of ['tundra', 'halcyon', 'vanta']) {
+    newGame(tid); const m0 = state.money; const nets = [];
+    for (let r = 0; r < state.calendar.length; r++) {
+      state.round = r; startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; });
+      while (!race.done) step(0.1);
+      const before = state.money; finishRace(); nets.push(state.money - before);
+    }
+    out.push('     ' + tid + ': Start ' + mio(m0) + ' · Ø netto pro Rennen ' + mio(nets.reduce((a, b) => a + b, 0) / nets.length) + ' · nach Saison ' + mio(state.money));
+  }
+  let total = 0; for (const k in FAC) for (let l = 1; l < FAC_MAX; l++) total += facCost(k, l);
+  out.push('     Kosten Akademie 1→5: ' + mio([1, 2, 3, 4].reduce((a, l) => a + facCost('academy', l), 0)) + ' · alles maximal: ' + mio(total) + ' · Bauzeit je Anlage ' + FAC_WEEKS.reduce((a, b) => a + b, 0) + ' Wochen');
+
+  // Ablauf eines Ausbaus
+  newGame('halcyon'); state.fac = { factory: 1, lab: 1, wind: 1 }; state.academy.level = 1; state.money = 100 * M;
+  const sp0 = partSpec('aero', PARTS.aero[0]);
+  ui.tab = 'dev'; show('hq');
+  ok(document.querySelectorAll('.fac').length === 3, 'Infrastruktur-Karte mit 3 Anlagen');
+  ACT.facup({ k: 'factory' });
+  ok(ui.confirm && document.querySelector('#sheet') && document.querySelector('#sheet').textContent.includes('Bauzeit'), 'Bestätigungsdialog');
+  ACT.cfok();
+  ok(state.build && state.build.k === 'factory' && state.money === 100 * M - facCost('factory', 1), 'Baustelle läuft, bezahlt ' + mio(facCost('factory', 1)));
+  ok(state.fac.factory === 1, 'Noch nicht sofort wirksam');
+  const m1 = state.money; ACT.facup({ k: 'lab' }); ok(!ui.confirm || state.money === m1 && state.build.k === 'factory', 'Zweite Baustelle gesperrt');
+  ok(document.querySelector('[data-act="facup"][data-k="lab"]').disabled, 'Andere Ausbau-Knöpfe deaktiviert');
+  advanceWeek(state.build.done - 1); ok(state.fac.factory === 1, 'Woche vor Fertigstellung: noch Stufe 1');
+  advanceWeek(state.build.done); ok(state.fac.factory === 2 && !state.build, 'Fertig: Produktionshalle Stufe 2');
+  ok(state.news[0].txt.includes('Ausbau fertig'), 'News: ' + state.news[0].txt);
+  // Effekte bei Maximalausbau
+  state.fac = { factory: 5, lab: 5, wind: 5 };
+  const sp5 = partSpec('aero', PARTS.aero[0]);
+  out.push('     Unterboden: Stufe 1 ' + mio(sp0.cost) + ' / ' + sp0.weeks + ' Wo. / +' + fmtNum(sp0.gain, 2) + '  →  Stufe 5 ' + mio(sp5.cost) + ' / ' + sp5.weeks + ' Wo. / +' + fmtNum(sp5.gain, 2));
+  ok(sp5.cost < sp0.cost && sp5.weeks < sp0.weeks && sp5.gain > sp0.gain, 'Ausbau senkt Kosten/Bauzeit, erhöht Leistung');
+  ok(factorySlots() === 5, '5 Projektplätze bei Stufe 5');
+  out.push('     Unterhalt bei Stufe 5/5/5, Akademie 1: ' + mio(facUpkeep()) + ' pro Rennen');
+  // Akademie über Talent-Reiter
+  state.fac = { factory: 1, lab: 1, wind: 1 }; state.money = 100 * M;
+  ui.tab = 'talent'; show('hq');
+  ok(document.querySelector('[data-act="facup"][data-k="academy"]'), 'Akademie-Ausbau im Talent-Reiter');
+  ACT.facup({ k: 'academy' }); ACT.cfok();
+  ok(state.build.k === 'academy' && state.academy.level === 1, 'Akademie im Bau, Stufe noch 1');
+  ok(document.querySelector('[data-flash="academy"] .proj'), 'Baufortschritt in der Akademie-Karte');
+  // Saisonwechsel verschiebt Baustelle
+  state.build.done = SEASON_WEEKS + 4; state.build.start = SEASON_WEEKS - 6; state.round = state.calendar.length; newSeason();
+  ok(state.build && state.build.done === 4, 'Baustelle läuft über den Saisonwechsel weiter (Woche ' + (state.build && state.build.done) + ')');
+  // Migration v4
+  const o = JSON.parse(JSON.stringify(state)); o.v = 4; delete o.fac; delete o.build;
+  const m = migrate(o); ok(m.v >= 5 && m.fac.factory === 1 && m.build === null, 'Migration v4 → v5');
+  ui.tab = 'home'; show('hq'); ok(document.body.textContent.includes('Baustelle'), 'Startseite zeigt Baustelle');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove(); const sh = document.getElementById('sheet'); if (sh) sh.remove();
+</script></body></html>

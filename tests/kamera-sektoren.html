@@ -1,0 +1,37 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head><body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.confirm = () => true; window.__PITWALL_TEST = true; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script src="../game.js"></script>
+<script>
+const out = []; const ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+try {
+  // Eigenes Team: Farbe einmalig
+  let dup = 0;
+  for (let k = 0; k < 120; k++) {
+    ui.preview = genLeague(pick(['de', 'uk', 'it']), true); show('teams');
+    const offered = [...document.querySelectorAll('.swatches .sw')].map(b => b.dataset.v);
+    const weakest = weakestOf(ui.preview);
+    if (offered.some(c => ui.preview.teams.some(t => t !== weakest && t.color === c))) { dup++; out.push('  angeboten trotz belegt: ' + offered.join(' ')); }
+    ui.ownColor = pick(PALETTE); ACT.owncreate();
+    const cs = state.teams.map(t => t.color); if (new Set(cs).size !== cs.length) { dup++; out.push('  doppelt nach Gründung: ' + state.teams.map(t => t.id + ':' + t.color).join(' ')); }
+  }
+  ok(dup === 0, 'Eigenes Team: keine doppelte Farbe (20 Gründungen)');
+  // kein 3D mehr
+  newGame('de4', 'de'); startWeekend(); finishQuali(); ACT.startrace(); race.paused = true;
+  ok(!document.querySelector('#track3d') && !document.querySelector('[data-act="view3d"]'), 'kein 3D-Modus und kein Eisblock-Knopf mehr');
+  // Drehrichtung: nach rechts wischen → rot nimmt ab
+  const cv = $('#trackCv'), r = cv.getBoundingClientRect(), ev = (t, x, y) => cv.dispatchEvent(new PointerEvent(t, { clientX: r.left + x, clientY: r.top + y, pointerId: 1, bubbles: true }));
+  camReset(); ev('pointerdown', 150, 200); ev('pointermove', 250, 200); ev('pointerup', 250, 200);
+  ok(camFree().rot < 0, 'Wischen nach rechts dreht andersherum (rot ' + fmtNum(camFree().rot, 2) + ')');
+  // Quali: Sektor sofort farbig
+  newGame('de4', 'de'); startWeekend(); ACT.wkstep({ v: 'quali' }); ui.qPause = true;
+  const Q = state.weekend.quali, id = playerDrivers()[0].id, c = Q.cars[id];
+  ACT.qout({ id }); let g = 0; while (Q.runs[id].length < 1 && g++ < 400) qTick(2);
+  while (c.st !== 'box' && g++ < 800) qTick(2);
+  ACT.qout({ id }); while (!(c.st === 'fly' && qRevealed(id) >= 1) && g++ < 2000) qTick(0.5);
+  updateQualiScreen(); const s1 = $('#qsec0 .sec');
+  const exp = c.run.sec[0] <= Math.min(...state.weekend.lineup.flatMap(i => Q.runs[i].map(x => x.sec[0]))) ? 'sp' : c.run.sec[0] <= Math.min(...Q.runs[id].map(x => x.sec[0])) ? 'sg' : 'sy';
+  ok(s1 && s1.classList.contains(exp), 'Sektor 1 sofort richtig gefärbt (' + exp + ', ' + s1.className + ')');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+</script></body></html>

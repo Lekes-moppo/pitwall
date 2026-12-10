@@ -1,0 +1,72 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [];
+const ok = (cond, msg) => out.push((cond ? 'OK   ' : 'FAIL ') + msg);
+try {
+  localStorage.removeItem(SAVE_KEY);
+  newGame('tundra'); state.academy.level = 1;   // schwaches Team
+  out.push('     Tundra-Einstufung: ' + teamTier('tundra') + ' · Vanta: ' + teamTier('vanta'));
+  // Laufzeit-Vorlieben
+  const young = mkDriver(['Test Jung', 'DE', null, 76, 72, 72, 19, 92], 'tj', 'free');
+  const old = mkDriver(['Test Alt', 'DE', null, 80, 85, 85, 35, 80], 'ta', 'free');
+  const pr = (x) => [1, 2, 3].map(y => fmtSigned(prefDelta(x, y) * 100, 0)).join(' / ');
+  out.push('     Junges Talent bei schwachem Team (1/2/3 J.): ' + pr(young) + ' – ' + contractPref(young).why);
+  out.push('     Routinier 35 J. (1/2/3 J.): ' + pr(old) + ' – ' + contractPref(old).why);
+  ok(prefDelta(young, 1) > 0 && prefDelta(young, 3) < -0.2, 'Talent will bei schwachem Team kurze Laufzeit');
+  ok(prefDelta(old, 1) > 0 && prefDelta(old, 3) < 0, 'Routinier will kurze Laufzeit');
+  state.teamId = 'vanta';
+  out.push('     Junges Talent bei Topteam (1/2/3 J.): ' + pr(young) + ' – ' + contractPref(young).why);
+  ok(prefDelta(young, 3) > 0 && prefDelta(young, 1) < 0, 'Talent will bei Topteam lange Laufzeit');
+  ok(chanceOf(young, 1, 3, false) > chanceOf(young, 1, 1, false), 'Zusagechance steigt mit passender Laufzeit');
+  state.teamId = 'tundra';
+
+  // Menü bleibt stehen
+  ui.tab = 'market'; show('hq');
+  const target = state.drivers.find(d => d.teamId === 'orion' && d.role === 'race');
+  ACT.deal({ id: target.id });
+  const sh1 = document.querySelector('#sheet .sheet');
+  sh1.scrollTop = 120;
+  ACT.dealyears({ v: '3' }); ACT.dealratio({ v: '1.15' }); ACT.dealyears({ v: '1' });
+  const sh2 = document.querySelector('#sheet .sheet');
+  ok(sh1 === sh2, 'Verhandlungsfenster wird nicht neu aufgebaut (kein Wegspringen)');
+  ok(document.querySelector('.quote') && document.querySelectorAll('.seg.yrs small').length === 3, 'Laufzeit-Reaktion + Begründung sichtbar');
+  ACT.closesheet();
+
+  // Scout reist
+  ui.tab = 'talent'; show('hq');
+  const nBefore = state.scouting.reports.length;
+  ACT.region({ v: 'as' });
+  ok(document.getElementById('sheet') && document.querySelector('.cf').textContent.includes('1–2 Wochen'), 'Rückfrage vor Scout-Reise');
+  const m0 = state.money;
+  ACT.cfok();
+  const sc = state.scouting;
+  ok(sc.region === 'as' && sc.arrive >= 1 && state.money === m0 - 0.1 * M, 'Scout reist nach Asien, Ankunft Woche ' + sc.arrive);
+  ok(document.querySelector('.status.travel') !== null, 'Reise-Status im Talente-Reiter');
+  ok(sc.reports.length === nBefore, 'keine sofortigen Berichte');
+  advanceWeek(sc.arrive - 1 + 0.0001 > state.week ? sc.arrive - 1 : state.week);
+  ok(sc.reports.filter(p => p.region === 'as').length === 0, 'vor Ankunft keine Talente aus Asien');
+  advanceWeek(sc.arrive);
+  ok(sc.reports.filter(p => p.region === 'as').length >= 1, 'nach Ankunft erste Talente aus Asien (' + sc.reports.filter(p => p.region === 'as').length + ')');
+  advanceWeek(sc.arrive + 6);
+  out.push('     nach 6 weiteren Wochen: ' + sc.reports.filter(p => p.region === 'as').length + ' Talente aus Asien');
+
+  // Akademie
+  state.money = 20 * M;
+  ACT.facup({ k: 'academy' });
+  ok(document.querySelector('.cf') && document.querySelector('.cf').textContent.includes('Talentplätze'), 'Rückfrage vor Akademie-Ausbau mit Details');
+  ACT.cfok();
+  ok(state.build && state.build.k === 'academy' && state.money === 13 * M, 'Akademie-Baustelle, 7 Mio. bezahlt'); advanceWeek(state.build.done); ok(state.academy.level === 2, 'Nach Bauzeit Stufe 2');
+  ok(document.querySelector('[data-flash="academy"].flash') !== null, 'Akademie-Karte leuchtet auf');
+  ok(document.getElementById('toast').textContent.includes('Stufe 2'), 'Toast: ' + document.getElementById('toast').textContent);
+  state.money = 50 * M; ACT.facup({ k: 'academy' }); ACT.closesheet();
+  ok(state.academy.level === 2 && !state.build, 'Abbrechen baut nicht aus');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove();
+const sh = document.getElementById('sheet'); if (sh) sh.remove();
+</script></body></html>

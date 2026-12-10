@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head><body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.confirm = () => true; window.__PITWALL_TEST = true; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script src="../game.js"></script>
+<script>
+const out = []; const ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+try {
+  // 1) Sicherung
+  localStorage.removeItem(SAVE_KEY);
+  newGame('de4', 'de'); state.money = 12345678; state.round = 3; save();
+  const name0 = playerTeam().name, json = backupJSON(), code = toCode(json);
+  ok(parseBackup(json) && parseBackup(code), 'Datei und Code lesbar (' + Math.round(json.length / 1024) + ' KB)');
+  ok(!parseBackup('hallo') && !parseBackup('{"a":1}'), 'Unsinn wird abgelehnt');
+  localStorage.removeItem(SAVE_KEY); state = null; show('start');
+  ok(document.querySelector('[data-act="backup"]'), 'Knopf auf dem Startbildschirm');
+  ACT.backup(); ok(document.querySelector('#bkFile') && document.querySelector('#bkCode'), 'Sicherungs-Fenster mit Datei und Code');
+  document.querySelector('#bkCode').value = code; ACT.bkpaste(); ACT.cfok && ACT.cfok();
+  ok(state && state.money === 12345678 && playerTeam().name === name0 && state.round === 3, 'Code geladen: alles wieder da');
+  ui.tab = 'office'; ui.stand = 'cal'; show('hq'); ACT.tab({ tab: 'stand' }); ok(document.querySelector('[data-act="backup"]'), 'Knopf im Spielmenü (Wertung › Kalender)');
+  // 2) Talente
+  for (const [tid, lg] of [['de4', 'de'], ['tundra', 'world']]) {
+    newGame(tid, lg); const ps = []; for (let i = 0; i < 300; i++) ps.push(mkProspect('eu', 60));
+    const avgP = ps.reduce((a, p) => a + p.pace, 0) / ps.length, drvs = state.drivers.filter(d => d.role === 'race'), avgD = drvs.reduce((a, d) => a + d.pace, 0) / drvs.length;
+    out.push('     ' + lg + ': Talente Tempo Ø ' + fmtNum(avgP, 1) + ' · Stammfahrer Ø ' + fmtNum(avgD, 1) + ' · Abstand ' + fmtNum(avgD - avgP, 1));
+  }
+  newGame('de4', 'de'); state.academy.level = 2;
+  const j = mkDriver(['Test Talent', 'DE', state.teamId, 46, 50, 50, 16, 92], uid('j'), 'junior'); state.drivers.push(j);
+  const p0 = j.pace; for (let r = 0; r < 16; r++) academyTick();
+  out.push('     Talent Liga 1 (Tempo 46, Pot. 92): nach 1 Saison ' + fmtNum(j.pace, 1) + ' (+' + fmtNum(j.pace - p0, 1) + ')');
+  ok(j.pace - p0 < 14, 'Talent startet nicht in einer Saison durch');
+  ui.tab = 'talent'; show('hq'); ok(document.querySelector('.prow .stars'), 'Talente mit Sternen');
+  // 3) Altern
+  newGame('de4', 'de'); const slow = state.drivers.find(d => d.role === 'race' && d.teamId !== state.teamId); slow.pace = 50; slow.age = 28;
+  state.round = state.calendar.length; ACT.newseason && ACT.newseason();
+  out.push('     Fahrer mit Tempo 50 nach Saisonwechsel: ' + fmtNum(slow.pace, 1));
+  ok(slow.pace < 55, 'keine künstliche Anhebung auf 60');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+</script></body></html>

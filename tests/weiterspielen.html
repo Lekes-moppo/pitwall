@@ -1,0 +1,35 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [], ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+function oldSave(setup) {
+  newGame('halcyon'); setup && setup();
+  const o = JSON.parse(JSON.stringify(state));
+  ['board', 'sponsors', 'spOffers', 'inv', 'debt', 'legacy', 'mgr', 'engNext', 'engProj', 'review', 'offers'].forEach(k => delete o[k]);
+  o.teams.forEach(t => { delete t.rep; delete t.eng; delete t.fac; });
+  o.v = 5;
+  localStorage.setItem(SAVE_KEY, JSON.stringify(o));
+  state = null; show('start');
+}
+const scen = {
+  'mitten in der Saison': () => { state.round = 3; state.week = CAL_WEEKS[2]; },
+  'Rennwochenende offen': () => { state.round = 2; startWeekend(); },
+  'Saisonende': () => { state.round = state.calendar.length; },
+};
+for (const k in scen) {
+  try {
+    oldSave(scen[k]);
+    const btn = document.querySelector('[data-act="continue"]');
+    btn.click();
+    ok(ui.screen !== 'start' && document.querySelector('#app').textContent.length > 100, k + ': Weiterspielen → ' + ui.screen);
+    if (ui.screen === 'hq') for (const tab of ['home', 'office', 'dev', 'talent', 'team', 'market', 'stand']) { ui.tab = tab; show('hq'); }
+    if (ui.screen === 'weekend') { ACT.startrace && ACT.startrace(); }
+  } catch (e) { out.push('EXC ' + k + ': ' + e.message + '\n' + e.stack); }
+}
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove();
+</script></body></html>

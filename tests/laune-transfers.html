@@ -1,0 +1,50 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head><body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.confirm = () => true; window.__PITWALL_TEST = true; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script src="../game.js"></script>
+<script>
+const out = []; const ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+try {
+  // 7) Strecken
+  for (const id of ['de', 'neu', 'eur', 'world']) { const lg = LEAGUES[id], L = lg.tracks.map(i => TRACKS[i]); out.push('     ' + lg.name.padEnd(22) + ' Runden ' + Math.min(...L.map(t => t.laps)) + '–' + Math.max(...L.map(t => t.laps)) + ' · Verschleiß ' + Math.min(...L.map(t => t.abr)).toFixed(2) + '–' + Math.max(...L.map(t => t.abr)).toFixed(2)); }
+  // Stopps pro Rennen in Liga 1 (KI-Strategie)
+  const stops = {};
+  for (let k = 0; k < 16; k++) { newGame('de4', 'de'); state.round = k; startWeekend(); if (!state.weekend) continue; state.weekend.plan = []; state.weekend.initWet = 0; finishQuali(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; }); while (!race.done) step(0.2);
+    const avg = race.cars.filter(c => !c.dnf).reduce((a, c) => a + c.stops, 0) / race.cars.filter(c => !c.dnf).length; stops[race.tr.name + ' (' + race.tr.laps + ' Rd, x' + race.tr.abr + ')'] = fmtNum(avg, 1); }
+  out.push('     Ø Stopps Liga 1: ' + JSON.stringify(stops));
+  // 5) Wechselsperre
+  newGame('de4', 'de'); const x = state.drivers.find(d => d.teamId && d.teamId !== state.teamId && d.role === 'race');
+  x.mood = 90; ok(wantsToStay(x), 'euphorischer Fahrer will bleiben');
+  ui.tab = 'market'; ui.mkt = 'drivers'; show('hq'); ok(document.querySelector('.hqmain').textContent.includes('will bleiben'), 'Hinweis im Markt');
+  ACT.deal({ id: x.id }); ok($('[data-act="dealoffer"]').disabled && $('#sheet').textContent.includes('will nicht wechseln'), 'Angebot gesperrt'); ACT.closesheet();
+  x.mood = 65; const c65 = chanceOf(x, 1, 2, false); x.mood = 30; const c30 = chanceOf(x, 1, 2, false);
+  ok(c30 > c65, 'Unzufriedene leichter zu holen (' + Math.round(c30 * 100) + ' % vs ' + Math.round(c65 * 100) + ' %)');
+  const lockedShare = state.drivers.concat(state.staff).filter(p => p.teamId && p.teamId !== state.teamId).filter(wantsToStay).length / state.drivers.concat(state.staff).filter(p => p.teamId && p.teamId !== state.teamId).length;
+  out.push('     gesperrt beim Start: ' + Math.round(lockedShare * 100) + ' %');
+  // 6) Aufstieg guter Fahrer
+  let up = 0, n = 0;
+  for (let k = 0; k < 6; k++) { newGame('de4', 'de'); const before = state.drivers.filter(d => d.role === 'race').length; state.round = state.calendar.length; const nb = state.news.length; ACT.newseason(); up += state.news.filter(x => x.txt.includes('steigt auf')).length; n++; }
+  out.push('     Aufsteiger pro Saison (Liga 1): Ø ' + fmtNum(up / n, 1));
+  ok(up / n >= 1 && up / n <= 3, 'realistische Zahl an Aufsteigern');
+  newGame('tundra', 'world'); state.round = state.calendar.length; ACT.newseason(); ok(!state.news.some(x => x.txt.includes('steigt auf')), 'Weltliga: kein Aufstieg');
+  // 10) Kamera
+  newGame('de4', 'de'); startWeekend(); finishQuali(); ACT.startrace(); race.lights = null; race.paused = true; drawRace();
+  const cv = $('#trackCv'), r = cv.getBoundingClientRect(), ev = (t, x, y, id) => cv.dispatchEvent(new PointerEvent(t, { clientX: r.left + x, clientY: r.top + y, pointerId: id || 1, bubbles: true }));
+  // 1 Finger: kreisen + kippen
+  ev('pointerdown', 200, 200); ev('pointermove', 260, 150); ev('pointerup', 260, 150);
+  ok(Math.abs(camFree().rot) > 0.3 && camFree().tilt > 0.2, '1 Finger: drehen (' + fmtNum(camFree().rot, 2) + ') und kippen (' + fmtNum(camFree().tilt, 2) + ')');
+  // 2 Finger: zoomen + verschieben
+  const z0 = camFree().zm;
+  ev('pointerdown', 150, 200, 1); ev('pointerdown', 250, 200, 2); ev('pointermove', 100, 230, 1); ev('pointermove', 300, 230, 2); ev('pointerup', 100, 230, 1); ev('pointerup', 300, 230, 2);
+  ok(camFree().zm > z0 * 1.5 && (camFree().dx || camFree().dy), '2 Finger: zoomen und verschieben');
+  // Doppeltippen = zurücksetzen
+  ev('pointerdown', 200, 200); ev('pointerup', 200, 200); ev('pointerdown', 200, 200); ev('pointerup', 200, 200);
+  ok(camFree().zm === 1 && !camFree().rot && !camFree().tilt, 'Doppeltippen setzt zurück');
+  ok(!document.querySelector('.tools [data-act="camzoom"], .tools [data-act="camtilt"]'), 'keine Kamera-Knöpfe mehr');
+  ui.follow = 0; drawRace(); ev('pointerdown', 150, 200, 1); ev('pointerdown', 250, 200, 2); ev('pointermove', -900, -900, 1); ev('pointermove', -800, -900, 2); ev('pointerup', 0, 0, 1); ev('pointerup', 0, 0, 2);
+  ok(Math.hypot(camFree().dx, camFree().dy) <= Math.min(CAMV.hw, CAMV.hh) * 0.8 / CAMV.z + 0.5, 'Beim Verfolgen bleibt der Fahrer im Bild');
+  // Quali-Kamera
+  newGame('de4', 'de'); startWeekend(); ACT.wkstep({ v: 'quali' }); ui.qPause = true; camFree().zm = 1.4; drawQuali(); ok(CAMV.z > 1.3, 'Quali: Zoom wirkt');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+</script></body></html>

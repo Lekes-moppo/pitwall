@@ -1,0 +1,92 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [];
+const ok = (cond, msg) => out.push((cond ? 'OK   ' : 'FAIL ') + msg);
+try {
+  localStorage.removeItem(SAVE_KEY);
+  newGame('halcyon');
+  // Migration eines alten Spielstands
+  const old = JSON.parse(JSON.stringify(state)); old.v = 1; old.drivers = old.drivers.filter(d => d.role === 'race').map(d => { const x = Object.assign({}, d); delete x.role; delete x.age; delete x.pot; return x; });
+  const mig = migrate(old);
+  ok(mig.v >= 5 && mig.staff.length > 50 && mig.drivers.every(d => d.role && d.age), 'Migration alter Spielstand');
+
+  startWeekend(); ACT.startrace();
+  ok(ui.screen === 'race' && raceView, 'Rennansicht startet');
+  race.paused = true;
+  const p = pcs();
+  ok(p.length === 2, 'zwei eigene Fahrer');
+  // Boxenmenü
+  ACT.pitmenu({ i: '0' });
+  ok(!!document.getElementById('sheet') && race.paused, 'Boxenmenü offen, Rennen pausiert');
+  ACT.pdt({ t: 'H' }); ok(!document.querySelector('[data-act="pdw"]'), 'keine Flügel-Einstellung in der Box');
+  ok(document.querySelector('.tcard.on b').textContent.indexOf('Hart') === 0, 'Reifenwahl im Menü');
+  ACT.pdconfirm();
+  ok(!document.getElementById('sheet') && p[0].plan && p[0].plan.tyre === 'H' && p[0].plan.wing === p[0].wing, 'Stopp geplant: ' + JSON.stringify(p[0].plan));
+  ok(race.paused === true, 'Pause-Zustand wiederhergestellt (war pausiert)');
+  // durchfahren bis Stopp
+  let phases = new Set(), laneT = 0, tIn = null, tOut = null, maxV = 0;
+  for (let k = 0; k < 20000 && !(tOut && !p[0].pit); k++) {
+    step(0.1);
+    if (p[0].pit) { phases.add(p[0].pit.ph); if (tIn === null) tIn = race.time; if (p[0].pit.ph !== 'stop' && relPos(p[0].dist) > -PIT_IN + 95) maxV = Math.max(maxV, p[0].v); tOut = race.time; }
+  }
+  ok(phases.has('in') && phases.has('stop') && phases.has('out'), 'Boxengasse: Phasen ' + Array.from(phases).join(','));
+  ok(Math.abs(maxV - PIT_V) < 0.01, 'Tempolimit in der Boxengasse ' + fmtNum(maxV * 3.6, 0) + ' km/h');
+  ok(p[0].tyre === 'H' && p[0].wear < 0.05 && p[0].stops === 1, 'Plan angewendet (Reifen H)');
+  out.push('     Zeit in der Boxengasse: ' + fmtNum(tOut - tIn, 1) + ' s, geschätzter Verlust: ' + fmtNum(pitLossEst(p[0], { wing: p[0].wing, repair: false }), 1) + ' s');
+  // Funk
+  ACT.radio({ i: '1' }); ACT.engine({ i: '1', v: 'power' }); ACT.style({ i: '1', v: 'agg' });
+  ok(p[1].engine === 'power' && p[1].style === 'agg' && document.getElementById('sheet'), 'Funk: Motor Power, aggressiv');
+  ACT.closesheet();
+  // Teamorder tauschen
+  p.forEach(c => { c.plan = null; });
+  const front = p[0].dist > p[1].dist ? p[0] : p[1], back = front === p[0] ? p[1] : p[0];
+  back.dist = front.dist - 40; back.lap = front.lap; back.lapStart = front.lapStart;
+  ACT.order({ v: 'swap' });
+  let swapped = false;
+  for (let k = 0; k < 3000 && !swapped; k++) { step(0.1); swapped = back.dist > front.dist; }
+  ok(swapped && race.order.type === 'hold', 'Teamorder: Fahrer lässt Teamkollegen vorbei');
+  out.push('     dbg order=' + race.order.type + ' yielder=' + race.order.yielder + ' front=' + front.d.id + ' back=' + back.d.id + ' fd=' + front.dist.toFixed(0) + ' bd=' + back.dist.toFixed(0) + ' fpit=' + JSON.stringify(front.pit) + ' bpit=' + JSON.stringify(back.pit) + ' fdnf=' + front.dnf + ' bdnf=' + back.dnf + ' fy=' + front.yielding + ' launch=' + front.launch + '/' + back.launch);
+  ACT.order({ v: 'tow' });
+  ok(race.order.type === 'tow', 'Teamorder Zusammenarbeit');
+  // Kamera
+  ACT.cam(); ok(ui.follow === 0, 'Kamera folgt Fahrer 1'); drawRace(); ACT.cam(); ACT.cam(); ok(ui.follow === -1, 'Kamera zurück zur Übersicht');
+  ACT.towertoggle(); updateRaceUI(); ACT.towertoggle(); updateRaceUI();
+  // zu Ende
+  while (!race.done) step(0.1);
+  updateRaceUI();
+  ok(!document.getElementById('doneBox').classList.contains('hidden'), 'Ergebnis-Knopf sichtbar');
+  ui.screen = 'race'; finishRace();
+  ok(ui.screen === 'result', 'Ergebnis-Bildschirm');
+
+  // Verletzung -> Ersatzfahrer
+  const d0 = state.drivers.find(d => d.teamId === 'halcyon' && d.role === 'race');
+  d0.injured = 1;
+  const lu = lineup('halcyon');
+  ok(lu.some(d => d.role === 'reserve') && !lu.includes(d0), 'Ersatzfahrer springt bei Verletzung ein');
+  startWeekend();
+  ok(state.weekend.lineup.length === 20 && playerDrivers().some(d => d.role === 'reserve'), 'Wochenende mit Ersatzfahrer');
+  show('weekend');
+  ok(document.querySelector('.card.warn') !== null, 'Hinweis Ersatzfahrer im Wochenende');
+  ui.tab = 'team'; state.weekend = null; d0.injured = 0; show('hq');
+  ok(document.querySelectorAll('[data-act="promote"]').length === 2, 'Befördern-Knöpfe beim Ersatzfahrer');
+
+  // Statistik über viele Rennen: Sprit / Ausfälle
+  const why = {}; let minFuel = 99, laneSum = 0, laneN = 0;
+  for (let r = 0; r < 8; r++) {
+    if (state.round >= state.calendar.length) newSeason();
+    startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; });
+    while (!race.done) step(0.1);
+    race.cars.forEach(c => { if (c.dnf) why[c.dnf] = (why[c.dnf] || 0) + 1; if (c.finished) minFuel = Math.min(minFuel, c.fuel); });
+    ui.screen = 'race'; finishRace();
+  }
+  out.push('     Ausfälle (8 Rennen): ' + JSON.stringify(why) + ' · min. Restsprit im Ziel: ' + fmtNum(minFuel, 2));
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove();
+const sh = document.getElementById('sheet'); if (sh) sh.remove();
+</script></body></html>

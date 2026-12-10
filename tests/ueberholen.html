@@ -1,0 +1,45 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script>window.__PITWALL_TEST = true;</script><script src="../game.js"></script>
+<script>
+const out = [];
+const ok = (cond, msg) => out.push((cond ? 'OK   ' : 'FAIL ') + msg);
+try {
+  localStorage.removeItem(SAVE_KEY);
+  // zwei gleich schnelle Autos, eins 0,6 s dahinter – sonst niemand in der Nähe
+  function duel(trackIdx) {
+    newGame('halcyon'); state.round = trackIdx; startWeekend(); initRace();
+    const [a, b] = race.cars.slice(0, 2);
+    race.cars.forEach((c, i) => { c.stall = 0; if (i > 1) c.dist = -1500 - i * 40; });
+    b.d = Object.assign({}, a.d, { id: 'clone' }); b.team = a.team; b.form = a.form; b.wing = a.wing; b.tyre = a.tyre;
+    a.dist = 0; b.dist = -35;
+    let maxSlip = 0, dirty = 0, passes = 0, lead = a;
+    for (let k = 0; k < 3000; k++) {   // 300 s
+      a.noise = 0; b.noise = 0;
+      step(0.1);
+      maxSlip = Math.max(maxSlip, b.slip || 0, a.slip || 0); if (b.dirty || a.dirty) dirty++;
+      const nl = a.dist > b.dist ? a : b; if (nl !== lead) { passes++; lead = nl; }
+    }
+    return { maxSlip, dirty, passes, gap: Math.abs(a.dist - b.dist) };
+  }
+  const tr = [3, 4, 1];  // Lago Fiorito (schnell), Côte Lumière (Stadtkurs), Al-Rimal
+  tr.forEach(i => {
+    const r = duel(i);
+    out.push('     ' + TRACKS[i].name + ': max. Windschatten ' + fmtNum(r.maxSlip, 2) + ' · Schritte in verwirbelter Luft ' + r.dirty + ' · Führungswechsel in 5 min: ' + r.passes + ' · Abstand am Ende ' + Math.round(r.gap) + ' m');
+  });
+  ok(true, 'Duelle laufen');
+  // Gesamtrennen: Überholzahl und Fehler
+  let ovt = 0;
+  for (let r = 0; r < 6; r++) {
+    newGame('halcyon'); state.round = r; startWeekend(); initRace(); race.cars.forEach(c => { if (c.isP) c.auto = true; });
+    while (!race.done) step(0.1);
+    ovt += race.overtakes;
+  }
+  out.push('     Ø Überholmanöver pro Rennen: ' + fmtNum(ovt / 6, 0));
+  ok(ovt / 6 > 12 && ovt / 6 < 140, 'Überholzahl plausibel');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+</script></body></html>

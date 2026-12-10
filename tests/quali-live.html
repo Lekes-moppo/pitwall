@@ -1,0 +1,46 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head><body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.confirm = () => true; window.__PITWALL_TEST = true; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));</script>
+<script src="../game.js"></script>
+<script>
+const out = []; const ok = (c, m) => out.push((c ? 'OK   ' : 'FAIL ') + m);
+try {
+  newGame('de4', 'de'); startWeekend(); ACT.wkstep({ v: 'quali' }); ui.qPause = true;
+  const wk = state.weekend, Q = qInit(), [a, b] = playerDrivers();
+  ok(wk.lineup.every(id => Q.cars[id].st === 'box'), 'alle Autos starten in der Box');
+  ok(document.querySelectorAll('[data-act="qout"]').length === 2, 'zwei Rausschicken-Knöpfe');
+  ok(document.querySelectorAll('[data-act="qspeed"]').length === 5, 'Vorspul-Knöpfe');
+  // Fahrer A raus, B bleibt
+  ACT.qout({ id: a.id }); ok(Q.cars[a.id].st === 'out' && Q.cars[b.id].st === 'box', 'Fahrer einzeln rausgeschickt');
+  // Setup B ändern → Umbau, Uhr läuft weiter
+  ACT.qset({ id: b.id, k: 'a', v: '1' }); ok(Q.cars[b.id].st === 'chg', 'Umbau startet');
+  ACT.qset({ id: a.id, k: 's', v: '1' }); ok(wk.setup[a.id].s === 0, 'Setup auf der Strecke nicht änderbar');
+  const t0 = Q.t; qTick(30); ok(Q.cars[b.id].st === 'chg' && Q.t === t0 + 30, 'Uhr läuft während des Umbaus');
+  qTick(20); ok(Q.cars[b.id].st === 'box', 'Umbau fertig nach 45 s');
+  qTick(60); ok(Q.cars[a.id].st === 'fly', 'A auf schneller Runde');
+  const onTrack = wk.lineup.filter(id => Q.cars[id].st !== 'box').length; out.push('     Autos unterwegs bei ' + fmtSec(Q.t) + ': ' + onTrack);
+  qTick(200); ok(Q.runs[a.id].length === 1, 'A hat eine Zeit: ' + fmtLap(Q.runs[a.id][0].lap));
+  // Rest durchrechnen, KI fährt 3 Läufe
+  ACT.qout({ id: b.id });
+  let g = 0; while (!Q.done && g++ < 2000) { qTick(5); if (Q.cars[a.id].st === 'box' && qCanGo(a.id)) qGo(a.id); }
+  const ai = wk.lineup.filter(id => drv(id).teamId !== state.teamId);
+  out.push('     Läufe: ich ' + Q.runs[a.id].length + '/' + Q.runs[b.id].length + ' · KI Ø ' + fmtNum(ai.reduce((s, id) => s + Q.runs[id].length, 0) / ai.length, 1) + ' · Ende bei ' + fmtSec(Q.t));
+  ok(Q.done && wk.grid.length === 20, 'Session beendet, Startaufstellung steht');
+  ok(Q.runs[a.id].length >= 3 && Q.runs[a.id].length <= 4, 'ohne Umbau 3–4 Läufe möglich');
+  // Vorspulen ohne eigene Läufe
+  newGame('de4', 'de'); startWeekend(); ACT.qend(); const w2 = state.weekend;
+  ok(w2.quali.done && playerDrivers().every(d => w2.quali.runs[d.id].length > 0 && !w2.quali.runs[d.id][0].noTime), 'Vorspulen: eigene Fahrer fahren automatisch');
+  // Live-Loop im Browser (rAF) läuft ohne Fehler
+  newGame('de4', 'de'); startWeekend(); ACT.wkstep({ v: 'quali' }); ACT.qspeed({ v: 4 });
+  ACT.qout({ id: playerDrivers()[0].id });
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+document.getElementById('out').textContent = out.join('\n') + '\nERRS ' + JSON.stringify(window.__errs);
+setTimeout(() => {
+  try {
+    const Q = state.weekend.quali; ok(Q.t > 20, 'Echtzeit-Loop: Uhr läuft (' + fmtSec(Q.t) + ')');
+    ok($('#qClock').textContent.includes(':'), 'Uhr-Anzeige: ' + $('#qClock').textContent);
+    ok($('#qs-' + playerDrivers()[0].id).textContent.length > 3, 'Status: ' + $('#qs-' + playerDrivers()[0].id).textContent);
+  } catch (e) { out.push('EXC ' + e.message); }
+  out.push('ERRS ' + JSON.stringify(window.__errs));
+  document.getElementById('out').textContent = out.join('\n');
+}, 1500);
+</script></body></html>

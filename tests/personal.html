@@ -1,0 +1,97 @@
+﻿<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="../style.css"></head>
+<body><div id="app"></div><div id="toast"></div><pre id="out"></pre>
+<script>window.__errs = []; window.addEventListener('error', e => window.__errs.push(e.message + ' @' + e.lineno));
+window.confirm = () => true; window.__PITWALL_TEST = true;</script>
+<script src="../game.js"></script>
+<script>
+const out = [];
+const ok = (cond, msg) => out.push((cond ? 'OK   ' : 'FAIL ') + msg);
+try {
+  localStorage.removeItem(SAVE_KEY);
+  newGame('halcyon');
+  const pid = state.teamId;
+  ok(state.staff.filter(x => x.teamId === pid).length === 5, 'Team hat 5 Mitarbeiter');
+  ok(state.teams.every(t => staffOf(t.id, 'eng', 0) && staffOf(t.id, 'eng', 1) && staffOf(t.id, 'td') && staffOf(t.id, 'pit') && staffOf(t.id, 'scout')), 'alle Teams komplett besetzt');
+  ok(freeDrivers().length >= 7 && freeStaff('eng').length >= 5, 'Vertragsfreie Fahrer/Personal vorhanden');
+  out.push('     Gehälter Halcyon: ' + fmtMoney(payroll()) + '/Saison · Startbudget ' + fmtMoney(state.money));
+  ['home', 'team', 'market', 'talent', 'dev', 'stand'].forEach(t => { ui.tab = t; show('hq'); });
+  ui.stand = 'cal'; show('hq'); ui.stand = 'teams'; show('hq'); ui.stand = 'drivers';
+  ok(true, 'alle Reiter rendern');
+  ui.mkt = 'eng'; ui.tab = 'market'; show('hq'); ui.mkt = 'staff'; show('hq'); ui.mktFree = true; show('hq'); ui.mktFree = false; ui.mkt = 'drivers'; show('hq');
+  ok(document.querySelectorAll('.mrow').length > 20, 'Transfermarkt listet ' + document.querySelectorAll('.mrow').length + ' Fahrer');
+
+  const before = playerTeam().car.aero;
+  ACT.build({ a: 'aero', p: 'aero' }); ACT.build({ a: 'engine', p: 'engine', x: '1' }); ACT.build({ a: 'chassis', p: 'chassis' }); ACT.build({ a: 'rel', p: 'rel' });
+  ok(state.projects.length === 3, 'Fabrik: 3 Projekte (Limit greift): ' + state.projects.map(p => p.name + '→W' + p.done).join(', '));
+  ok(playerTeam().car.aero === before, 'Upgrade nicht sofort aktiv');
+  advanceWeek(state.projects[0].done);
+  ok(playerTeam().car.aero > before, 'Frontflügel nach Bauzeit fertig: Aero ' + fmtNum(before, 1) + ' → ' + fmtNum(playerTeam().car.aero, 1));
+
+  const fe = freeStaff('eng').sort((a, b) => b.rating - a.rating)[0];
+  const oldEng = staffOf(pid, 'eng', 0);
+  ACT.deal({ id: fe.id });
+  ok(!!document.getElementById('sheet') && document.querySelector('.sheet').textContent.includes('Chance auf Zusage'), 'Verhandlungsmenü offen');
+  ACT.closesheet();
+  let tries = 0;
+  while (fe.teamId !== pid && tries++ < 30) { fe.refused = ''; ACT.deal({ id: fe.id }); ACT.dealtarget({ v: 'eng0' }); ACT.dealratio({ v: '1.3' }); ACT.dealyears({ v: '2' }); ACT.dealoffer(); }
+  ok(fe.teamId === pid && fe.slot === 0 && !oldEng.teamId && fe.contract === state.season + 1, 'Ingenieur verpflichtet (Vertrag bis S' + fe.contract + '), alter Ingenieur freigestellt');
+
+  state.money += 100 * M;
+  const star = state.drivers.find(d => d.teamId === 'orion' && d.role === 'race');
+  const fee = feeOf(star);
+  tries = 0;
+  while (star.teamId !== pid && tries++ < 40) { star.refused = ''; ACT.deal({ id: star.id }); ACT.dealtarget({ v: 'seat1' }); ACT.dealratio({ v: '1.3' }); ACT.dealoffer(); }
+  ok(star.teamId === pid && star.role === 'race' && star.seat === 1, 'Fahrer von Orion abgeworben (Ablöse ' + fmtMoney(fee) + ')');
+  ok(raceSeats('orion').length === 2, 'Orion hat das Cockpit neu besetzt: ' + raceSeats('orion').map(d => d.name).join(', '));
+  ok(raceSeats(pid).length === 2 && raceSeats(pid).map(d => d.seat).sort().join() === '0,1', 'eigene Cockpits korrekt');
+
+  const rep0 = state.scouting.reports[0];
+  ACT.watch({ id: rep0.id });
+  ok(rep0.watched === roundKey(), 'Talent beobachtet → ' + rep0.est.lo + '–' + rep0.est.hi + ' (wahr: ' + rep0.pot + ')');
+  ok(rep0.est.lo <= rep0.pot && rep0.pot <= rep0.est.hi, 'Schätzung enthält wahres Potenzial');
+  playerTeam().rep = 99; rep0.refused = false; ACT.sign({ id: rep0.id });
+  ok(juniors().length === 1, 'Talent in Akademie aufgenommen');
+  ACT.facup({ k: 'academy' }); ACT.cfok(); { const w0 = state.week; advanceWeek(state.build.done); state.week = w0; }
+  ok(state.academy.level === 2, 'Akademie ausgebaut');
+  const j = juniors()[0]; j.age = 17;
+  ACT.jpromote({ id: j.id }); ACT.cfok();
+  ok(j.role === 'reserve' && reserveOf(pid) === j, 'Akademie-Talent zum Ersatzfahrer befördert');
+
+  startWeekend();
+  ok(state.week >= CAL_WEEKS[0], 'Woche springt zum Rennen: ' + state.week);
+  ACT.startrace(); race.cars.forEach(c => { if (c.isP) c.auto = true; });
+  ok(race.cars.every(c => c.engR > 0 && c.pitR > 0), 'Autos haben Ingenieur- und Crew-Rating');
+  while (!race.done) step(0.1);
+  ui.screen = 'race'; finishRace();
+  ok(ui.result.lines.some(l => l[0] === 'Gehälter'), 'Rennbilanz: ' + ui.result.lines.map(l => l[0] + ' ' + fmtNum(l[1] / M, 2)).join(' | '));
+  ok(state.scouting.reports.length >= 2, 'Scout liefert neue Berichte (' + state.scouting.reports.length + ')');
+
+  const sd = raceSeats(pid)[0];
+  ACT.fire({ id: sd.id }); ACT.cfok();
+  ok(!sd.teamId && raceSeats(pid).length === 1, 'Fahrer entlassen');
+  startWeekend();
+  ok(raceSeats(pid).length === 2, 'Cockpit am Wochenende nachbesetzt: ' + (state.weekend.notes || []).join(' '));
+  show('weekend');
+
+  state.round = state.calendar.length; state.weekend = null;
+  const expBefore = expiring().map(x => x.name);
+  show('season');
+  ok(expBefore.length === 0 || document.querySelector('.card.warn') !== null, 'Saisonende zeigt auslaufende Verträge (' + expBefore.length + ')');
+  newSeason();
+  ok(state.season === 2 && state.week === 0, 'Neue Saison gestartet');
+  ok(state.teams.every(t => t.id === pid || (raceSeats(t.id).length === 2 && staffOf(t.id, 'td'))), 'KI-Teams nach Vertragsrunde vollständig');
+  ok(expBefore.every(n => !state.drivers.concat(state.staff).some(x => x.name === n && x.teamId === pid)), 'Auslaufende Verträge haben das Team verlassen');
+  ['home', 'team', 'market', 'talent', 'dev', 'stand'].forEach(t => { ui.tab = t; show('hq'); });
+  ok(true, 'Reiter rendern in Saison 2');
+  const v2 = JSON.parse(JSON.stringify(state)); delete v2.staff; delete v2.projects; delete v2.scouting; delete v2.academy; delete v2.news; v2.v = 2;
+  v2.drivers = v2.drivers.filter(d => d.role === 'race' || d.role === 'reserve');
+  const m = migrate(v2);
+  ok(m.v >= 5 && m.staff.length > 50 && m.projects && m.scouting, 'Migration v2 → v3');
+} catch (e) { out.push('EXC ' + e.message + '\n' + e.stack); }
+out.push('ERRS ' + JSON.stringify(window.__errs));
+document.getElementById('out').textContent = out.join('\n');
+document.getElementById('app').remove();
+const sh = document.getElementById('sheet'); if (sh) sh.remove();
+</script></body></html>
+

@@ -81,25 +81,18 @@ h2 { font-size: 20px; }
 .diff.Schwer { background: #3d1f1f; color: #ef9a9a; }
 
 /* Listen */
-.qlist { display: flex; flex-direction: column; }
-.qrow, .calrow, .cmp { display: flex; align-items: center; gap: 8px; padding: 7px 4px; border-bottom: 1px solid var(--line); }
-.qrow:last-child, .calrow:last-child, .cmp:last-child { border-bottom: 0; }
-.qrow.me, .calrow.me, .cmp.me { background: rgba(255,255,255,.06); border-radius: 8px; }
-.qrow .p, .calrow .p, .cmp .p { width: 26px; text-align: right; font-weight: 800; color: #c9ced8; font-variant-numeric: tabular-nums; }
-.tc { width: 4px; height: 18px; border-radius: 2px; flex: none; }
-.qrow .n, .calrow .n, .cmp .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qlist { display: flex; flex-direction: column; }.qrow, .calrow { display: flex; align-items: center; gap: 8px; padding: 7px 4px; border-bottom: 1px solid var(--line); }.qrow:last-child, .calrow:last-child { border-bottom: 0; }.qrow.me, .calrow.me { background: rgba(255,255,255,.06); border-radius: 8px; }.qrow .p, .calrow .p { width: 26px; text-align: right; font-weight: 800; color: #c9ced8; font-variant-numeric: tabular-nums; }
+.tc { width: 4px; height: 18px; border-radius: 2px; flex: none; }.qrow .n, .calrow .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qrow .n small, .calrow .n small { display: block; color: var(--mut); font-size: 11.5px; }
 .qrow .g { color: #c9ced8; font-variant-numeric: tabular-nums; font-size: 13px; text-align: right; }
 .pts { font-weight: 800; min-width: 34px; text-align: right; }
 .calrow.done .n { color: #c9ced8; }
 .up { padding: 8px 0; border-bottom: 1px solid var(--line); }
-.up:last-of-type { border-bottom: 0; }
-.uptop, .upbot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.up:last-of-type { border-bottom: 0; }.uptop { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .uptop span { font-weight: 800; font-size: 17px; }
 .bar { height: 8px; background: var(--card2); border-radius: 4px; overflow: hidden; margin: 6px 0; }
 .bar i { display: block; height: 100%; background: linear-gradient(90deg, #b71c1c, var(--acc)); border-radius: 4px; }
 .bar.sm { flex: 0 0 34%; height: 6px; margin: 0; }
-.cmp .v { width: 26px; text-align: right; font-weight: 700; }
 .stats3 { display: flex; text-align: center; margin-bottom: 8px; }
 .stats3 div { flex: 1; }
 .stats3 b { display: block; font-size: 22px; }
@@ -112,7 +105,6 @@ h2 { font-size: 20px; }
 span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .champ .big1 { font-size: 22px; font-weight: 800; }
 .big2 { font-size: 17px; font-weight: 700; }
-.dhead { margin-bottom: 6px; }
 
 /* Segment-Buttons */
 .seg { display: flex; background: var(--card2); border-radius: 10px; padding: 3px; gap: 3px; }
@@ -236,7 +228,6 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 /* Toast */
 .toast { position: fixed; left: 50%; bottom: calc(80px + var(--sab)); transform: translate(-50%, 20px); background: #2b313c; color: #fff; padding: 10px 16px; border-radius: 12px; opacity: 0; pointer-events: none; transition: .25s; font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.4); z-index: 10; max-width: 90vw; text-align: center; }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
-
 
 /* Team, Markt, Talente, Entwicklung */
 .tabs button { font-size: 10px; padding: 7px 0 8px; }
@@ -372,29 +363,13 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .qsecs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .qsecs span { font-size: 11.5px; background: #1b2029; border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; color: var(--mut); }
 .qsecs b { color: var(--txt); }
-.qdrv { border-top: 1px solid var(--line); padding: 10px 0; }
-.qhead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
-.qhead span { font-size: 12.5px; color: var(--mut); }
 .qset { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12.5px; color: var(--mut); }
 .qset .seg { margin: 0; }
-.qlast { display: flex; align-items: center; gap: 5px; margin: 8px 0 4px; flex-wrap: wrap; }
-.qlast b { margin-left: auto; font-size: 15px; }
 .sec { font-size: 11.5px; font-weight: 700; padding: 2px 6px; border-radius: 6px; font-variant-numeric: tabular-nums; }
 .sec.sp { background: rgba(171, 71, 188, .3); color: #e1bee7; }
 .sec.sg { background: rgba(67, 160, 71, .3); color: #a5d6a7; }
 .sec.sy { background: rgba(253, 216, 53, .18); color: #fff59d; }
 .sec.sx { background: #1b2029; color: var(--mut); }
-.qmsg { font-size: 12.5px; margin: 4px 0; line-height: 1.35; }
-.qmatch { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 12px; color: var(--mut); margin: 4px 0 8px; }
-.qmatch .bar { margin: 0; }
-.qmatch b { color: var(--txt); }
-.qhist { display: flex; flex-direction: column; gap: 1px; font-size: 11px; color: var(--mut); margin-bottom: 8px; }
-.qboard .qrow { gap: 4px; }
-.qboard .qrow .n { flex: 0 0 40px; }
-.qboard .sec { font-size: 10.5px; padding: 1px 4px; }
-.qnone { margin: 6px 0 8px; }
-.sec.sn { background: #1b2029; color: var(--txt); }
-.qboard .qrow .n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hqhead .money.neg { color: #ef5350; }
 
 /* Wochenende in Schritten */
@@ -402,12 +377,6 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .steps button { flex: 1; background: none; border: 0; border-radius: 9px; padding: 9px 2px; font-size: 13px; font-weight: 700; color: var(--mut); }
 .steps button.on { background: #2a2f3a; color: var(--txt); }
 .steps button.dim { opacity: .45; }
-.qtrack { padding: 6px; }
-.qcv { width: 100%; height: 250px; display: block; border-radius: 10px; }
-.qtrack .qsecs { padding: 0 6px 4px; margin: 2px 0 0; }
-.qsel { margin-bottom: 4px; }
-.qsel small { color: var(--mut); font-weight: 600; margin-left: 3px; }
-.qcard .qdrv { border-top: 0; padding-top: 4px; }
 .center { text-align: center; }
 .hint.ver { opacity: .5; margin-top: 4px; }
 
@@ -418,10 +387,6 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .nexttop h2 { margin: 0; }
 .mini.sm { width: 96px; height: 72px; flex: none; margin: 0; }
 .alerts { display: flex; flex-direction: column; gap: 6px; font-size: 13px; border-color: #fb8c00; }
-.qclock { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 12.5px; color: var(--mut); margin: 8px 0; }
-.qclock .bar { margin: 0; }
-.qclock .bar i { background: #42a5f5; }
-.qclock b { color: var(--txt); font-variant-numeric: tabular-nums; }
 .dp-sec { display: flex; gap: 3px; align-items: center; white-space: nowrap; overflow: hidden; }
 .dp-sec .sec { font-size: 10.5px; padding: 1px 4px; border-radius: 5px; }
 .dp-sec .sec.old { opacity: .5; }
@@ -446,7 +411,6 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 /* v30: Zeitenturm mit fester Spaltenbreite, Stint-Übersicht, Ticker ohne Abschneiden */
 .tw-r .g { flex: none; width: 38px; margin-left: auto; font-variant-numeric: tabular-nums; }
 .tw-r .n { flex: none; }
-.dp-stint { font-size: 10.5px; color: #aab1bf; display: flex; align-items: center; gap: 3px; height: 15px; white-space: nowrap; overflow: hidden; }
 /* Fahrer-Panels fest verankert: jede Zeile hat eine feste Höhe, nichts verschiebt sich durch Meldungen */
 .dp-g { height: 15px; }
 .dp-sec { height: 17px; flex: none; }
@@ -467,15 +431,6 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .mood .bar { margin: 0; }
 .mood small { grid-column: 1 / -1; font-size: 11px; }
 .trait { display: inline-block; background: #2a2f3b; border: 1px solid #3a4150; border-radius: 8px; padding: 1px 6px; font-size: 11px; color: #e3e7ef; font-weight: 700; }
-
-/* v35: Live-Qualifying */
-.qspd { display: flex; gap: 4px; margin: 6px 0 4px; }
-.qspd button { flex: 1; background: #151820; border: 1px solid var(--line); border-radius: 8px; padding: 6px 0; font-size: 12px; font-weight: 700; color: var(--txt); }
-.qspd button.on { background: #e10600; border-color: #e10600; color: #fff; }
-.qdrv .qhead { display: flex; align-items: center; gap: 8px; }
-.qdrv .qhead b { flex: 1; }
-.qstat { font-size: 12.5px; font-weight: 700; color: #ffd54f; margin: 6px 0 2px; min-height: 17px; font-variant-numeric: tabular-nums; }
-.card.qdrv { padding: 12px; border-top: 1px solid var(--line); margin-bottom: 12px; }
 
 /* v42: Qualifying im Vollbild wie das Rennen */
 .scr-quali { height: 100vh; height: var(--apph, 100vh); }
@@ -502,9 +457,6 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 /* v47: mehr Kamera-Knöpfe – etwas kompakter */
 .tools { gap: 4px; }
 .tools button { width: 31px; height: 31px; font-size: 14px; border-radius: 9px; padding: 0; }
-
-/* v49: 3D-Ansicht */
-#track3d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .dp-b .qgo.abort { background: #3a2f10; border-color: #ffb300; color: #ffd54f; }
 /* Regenvorhersage-Leiste (5-Minuten-Abschnitte) */
 .fcbar { display: flex; gap: 3px; margin-top: 6px; overflow-x: auto; }
