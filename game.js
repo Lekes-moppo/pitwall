@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 61;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 63;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -250,7 +250,7 @@ const POOL_IDX = {};
 const ovtEff = tr => tr.ovt * (tr.ovtF || 1);
 const ovtLabel = tr => { const o = ovtEff(tr); return o < 0.68 ? 'sehr schwer' : o < 0.9 ? 'schwer' : o < 1.08 ? 'mittel' : o < 1.24 ? 'leicht' : 'sehr leicht'; };
 // geschätzte Wahrscheinlichkeit für mindestens eine Safety-Car-Phase (gemessen in vielen Testrennen)
-const SC_K = 0.24;
+const SC_K = 0.34;
 const scChance = tr => clamp(Math.round((1 - Math.exp(-SC_K * (tr.scr || 1) * tr.laps / 18 * (1 + 1.2 * tr.rain))) * 100), 3, 85);
 const leaguesOfTier = t => LEAGUE_ORDER.map(id => LEAGUES[id]).filter(l => l.tier === t);
 const calendarFor = id => LEAGUES[id].tracks.map(i => ({ track: i, result: null, winner: null }));
@@ -504,6 +504,9 @@ function drawMini(id, tr) {
 // Rennwochen einer Saison (26 Wochen)
 const CAL_WEEKS = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32];
 const SEASON_WEEKS = 34;
+const PRE_WEEKS = 4;   // Saisonvorbereitung: Wochen −3 … 0 vor dem ersten Rennen
+const inPre = () => !!state && state.week < 0 && state.round === 0;
+const weekLabel = w => w < 0 ? 'Vorbereitung' : 'Woche ' + w;
 const RACES = 16;
 const RF = 10 / RACES;
 const BASE_SP = 0.6;     // Anteil des Budgets, den der Hauptsponsor fest zahlt
@@ -922,6 +925,7 @@ function newGame(teamId, lgId) {
   state.money = round01((23 - playerTeam().sponsor / (M * eco() * RF)) * eco() * M);
   for (let i = 0; i < 3; i++) state.scouting.reports.push(mkProspect('eu', staffR(teamId, 'scout')));
   uniqueColors();   // jede Teamfarbe nur einmal in der Liga
+  state.week = -PRE_WEEKS; state.preMoves = 0;   // auch die erste Saison beginnt mit der Vorbereitung
   save();
 }
 
@@ -935,13 +939,15 @@ function demandOf(x, renew) {
   const base = fairSalary(x);
   if (x.ext && !renew) return round01(base * x.ext.mult);
   if (renew) return round01(base * 1.05);
-  return round01(base * clamp(1 + (attractiveness(x.teamId) - attractiveness(state.teamId)) * 0.025, 0.85, 1.7));
+  // Ersatz- und vertragsfreie Fahrer wollen ein Cockpit: dafür verzichten sie auf Gehalt. Bewerber verlangen nochmal weniger.
+  const seatF = !isStaff(x) && (x.role === 'reserve' || x.role === 'free') ? 0.85 : 1, appF = isApp(x) ? 0.85 : 1;
+  return round01(base * seatF * appF * clamp(1 + (attractiveness(x.teamId) - attractiveness(state.teamId)) * 0.025, 0.85, 1.7));
 }
 const yearsLeft = x => Math.max(0, (x.contract || 0) - state.season) + Math.max(0, 1 - state.round / 10);
 function feeOf(x) {
   if (x.ext) return x.ext.fee;
   if (!x.teamId || x.teamId === state.teamId) return 0;
-  return round01(fairSalary(x) * (0.6 + yearsLeft(x) * 0.9) * (isStaff(x) ? 0.6 : 1.2));
+  return round01(fairSalary(x) * (0.6 + yearsLeft(x) * 0.9) * (isStaff(x) ? 0.6 : 1.2) * (isApp(x) ? 0.7 : 1));
 }
 const severance = x => round01((x.salary || 0) * yearsLeft(x) * 0.5);
 // Wie sieht die Person dein Team? top / mid / weak (nach Attraktivität aller Teams)
@@ -980,7 +986,8 @@ const wantsToStay = x => !!(x && x.teamId && x.teamId !== state.teamId && !x.ext
 function chanceOf(x, ratio, years, renew) {
   let p = 0.55 + (ratio - 1) * 2.2;
   if (renew) p += 0.2;
-  else if (x.teamId && x.teamId !== state.teamId) { const m = moodOf(x); p += m >= 60 ? -(m - 60) * 0.012 : (60 - m) * 0.008; }
+  else if (x.teamId && x.teamId !== state.teamId) { const m = moodOf(x); p += m >= 60 ? -(m - 60) * 0.012 : (60 - m) * 0.008; if (!isStaff(x) && !x.ext && !inPre() && !isApp(x)) p -= 0.3; }
+  if (!renew && isApp(x)) p += 0.25;
   else if (x.teamId) p -= Math.max(0, attractiveness(x.teamId) - attractiveness(state.teamId)) * 0.02;
   p += prefDelta(x, years);
   return clamp(p, 0.03, 0.97);
@@ -1091,6 +1098,34 @@ function mkOffer(d, kind, teamId, f) {
   state.offers.push(o);
   return o;
 }
+// Bewerbungen: vertragsfreie und unzufriedene Fahrer melden sich vor der Saison bei dir (etwas günstiger, eher bereit)
+const myApps = () => state.drivers.filter(d => d.applied === state.season && d.teamId !== state.teamId && !d.loan && ['free', 'race', 'reserve'].includes(d.role));
+const isApp = x => !isStaff(x) && x.applied === state.season && x.teamId !== state.teamId;
+function preWeek(wk) {
+  const pT = playerTeam(), mine = raceSeats(state.teamId), worst = mine.length ? Math.min(...mine.map(drvOvr)) : 0;
+  const cands = state.drivers.filter(d => d.teamId !== state.teamId && !d.loan && !d.ext && d.applied !== state.season && d.age < 37 && (
+    (d.role === 'free' && drvOvr(d) >= worst - 4) ||
+    (d.role === 'reserve' && d.teamId && moodOf(d) < 50 && drvOvr(d) - lvlOff() >= 72) ||
+    (d.role === 'race' && d.teamId && moodOf(d) < 40)));   // ab „Unruhig“
+  const n = Math.min(cands.length, randi(1, 2));
+  for (let i = 0; i < n; i++) {
+    const d = cands.splice(Math.floor(Math.random() * cands.length), 1)[0];
+    d.applied = state.season;
+    const why = d.role === 'free' ? 'ist vertragsfrei' : d.role === 'reserve' ? 'ist bei ' + team(d.teamId).name + ' nur Ersatz und will Stammfahrer werden' : 'ist bei ' + team(d.teamId).name + ' unzufrieden';
+    pushNews('📩 Bewerbung: ' + d.name + ' (' + ratingOf(d) + ') ' + why + ' – im Markt ansehen.', wk);
+  }
+  // Unzufriedene starke Ersatzfahrer wechseln zu schwächeren Teams, wo sie Stammfahrer sind (höchstens 2 pro Vorbereitung)
+  state.drivers.filter(d => d.role === 'reserve' && d.teamId && d.teamId !== state.teamId && !d.loan && moodOf(d) < 50 && drvOvr(d) - lvlOff() >= 74).forEach(d => {
+    if ((state.preMoves || 0) >= 2 || Math.random() > 0.35) return;
+    const to = aiTeams().filter(t => t.id !== d.teamId && attractiveness(t.id) < attractiveness(d.teamId) && raceSeats(t.id).some(x => !x.loan && drvOvr(x) < drvOvr(d))).sort((a, b) => attractiveness(b.id) - attractiveness(a.id))[0];
+    if (!to) return;
+    const from = team(d.teamId).name;
+    aiSign(d, to.id, true);
+    d.mood = Math.min(100, moodOf(d) + 25); d.applied = null;
+    state.preMoves = (state.preMoves || 0) + 1;
+    pushNews('🔀 ' + d.name + ' wechselt von ' + from + ' zu ' + to.name + ' – endlich Stammfahrer.', wk);
+  });
+}
 // jede Woche: Angebote verfallen, Gebote auf Transferliste, spontane Anfragen
 function offerWeek(wk) {
   state.offers = state.offers.filter(o => { const d = drv(o.pid); return d && d.teamId === state.teamId && !d.loan && state.round - o.r < 2; });
@@ -1105,10 +1140,11 @@ function offerWeek(wk) {
     if (state.offers.some(o => o.pid === d.id) || d.listed != null) return;
     const p = (d.role === 'junior' ? 0.012 + Math.max(0, d.pot - 82) * 0.004
       : 0.004 + Math.max(0, drvOvr(d) - 80 - lvlOff()) * 0.0015 + (d.age <= 24 ? Math.max(0, d.pot - 85) * 0.002 : 0)) * 26 / SEASON_WEEKS;
-    const rel = drvOvr(d) - lvlOff(), pExt = curTier() < 5 ? (d.role === 'junior' ? (d.pot >= 88 ? 0.004 : 0) : rel >= 80 ? 0.004 + (rel - 80) * 0.0015 : 0) * 26 / SEASON_WEEKS : 0;
+    const win = inPre() ? 2.5 : 0.3;   // Transferfenster: vor der Saison viel, während der Saison wenig
+    const rel = drvOvr(d) - lvlOff(), pExt = win * (curTier() < 5 ? (d.role === 'junior' ? (d.pot >= 88 ? 0.004 : 0) : rel >= 80 ? 0.004 + (rel - 80) * 0.0015 : 0) * 26 / SEASON_WEEKS : 0);
     if (Math.random() < pExt) { const o = mkExtOffer(d); if (o) pushNews('📨 ' + offerTeam(o).name + ' aus der höheren Liga bietet ' + fmtMoney(o.fee) + ' für ' + d.name + '!', wk); }
-    else if (Math.random() < p) { const o = mkOffer(d, 'buy', pickBuyer(d)); pushNews('📨 ' + team(o.team).name + ' bietet ' + fmtMoney(o.fee) + ' für ' + d.name + '.', wk); }
-    else if (d.role === 'junior' && d.age >= 16 && Math.random() < 0.02 * 26 / SEASON_WEEKS) { const o = mkOffer(d, 'loan', pick(loanTeams()).id); pushNews('🔁 ' + team(o.team).name + ' möchte ' + d.name + ' ausleihen.', wk); }
+    else if (Math.random() < p * win) { const o = mkOffer(d, 'buy', pickBuyer(d)); pushNews('📨 ' + team(o.team).name + ' bietet ' + fmtMoney(o.fee) + ' für ' + d.name + '.', wk); }
+    else if (((d.role === 'junior' && d.age >= 16) || d.role === 'reserve') && Math.random() < (inPre() ? 0.12 : 0.025)) { const o = mkOffer(d, 'loan', pick(loanTeams()).id); pushNews('🔁 ' + team(o.team).name + ' möchte ' + d.name + ' ausleihen.', wk); }
   });
 }
 // Fahrer wechselt zu einem KI-Team. Wer dort verdrängt wird, geht (swapBack) zum alten Team oder wird frei.
@@ -1152,7 +1188,7 @@ function acceptOffer(o) {
     toast('💰 Verkauft: ' + d.name + ' → ' + t.name + ' · +' + fmtMoney(o.fee));
   } else {
     const res = reserveOf(o.team);
-    d.loan = { team: o.team, until: o.until, fee: o.fee, pace0: d.pace, starts0: d.starts || 0, from: state.teamId };
+    d.loan = { team: o.team, until: o.until, fee: o.fee, pace0: d.pace, starts0: d.starts || 0, from: state.teamId, role: d.role, contract: d.contract, salary: d.salary };
     if (res && !res.loan) releasePerson(res);
     const w = o.seat && raceSeats(o.team).filter(x => !x.loan).sort((a, b) => drvOvr(a) - drvOvr(b))[0];
     if (w) { d.role = 'race'; d.seat = w.seat; w.role = 'reserve'; w.seat = undefined; }
@@ -1198,7 +1234,11 @@ const makerRep = id => state && state.makers && state.makers[id] ? state.makers[
 const carRank = id => state.teams.slice().sort((a, b) => ovr(b.car) - ovr(a.car)).findIndex(t => t.id === id) + 1;
 const isWorks = t => !t.eng || t.eng.sup === t.id;
 const engCap = t => isWorks(t) ? 99 : makerEng(t.eng.sup) - (t.eng.partner ? 0 : 2);
-const engFee = t => isWorks(t) ? 0 : t.eng.partner ? round01(Mx(0.15) * RF) : round01((0.2 + Math.max(0, makerEng(t.eng.sup) - tierBase() - 3) * 0.03) * M * eco() * RF);
+function engRankF(sup) {   // 0,6 (schwächster Motor im Feld) … 1 (stärkster)
+  const sups = [...new Set(state.teams.map(t => t.eng && t.eng.sup).filter(Boolean))].map(makerEng), lo = Math.min(...sups), hi = Math.max(...sups);
+  return hi - lo < 0.5 ? 1 : 0.6 + 0.4 * (makerEng(sup) - lo) / (hi - lo);
+}
+const engFee = t => isWorks(t) ? 0 : t.eng.partner ? round01(Mx(0.15) * RF) : round01((0.2 + Math.max(0, makerEng(t.eng.sup) - tierBase() - 3) * 0.03) * engRankF(t.eng.sup) * M * eco() * RF);
 const customersOf = id => state.teams.filter(t => t.id !== id && t.eng && t.eng.sup === id);
 const repOf = id => { const t = team(id); return t && t.rep != null ? t.rep : 60; };
 const repLabel = r => r >= 80 ? 'Weltruf' : r >= 65 ? 'Topadresse' : r >= 50 ? 'Respektiert' : r >= 35 ? 'Aufstrebend' : 'Unbekannt';
@@ -1580,7 +1620,8 @@ function scoutWeek(wk) {
   const sc = state.scouting, arrive = sc.arrive || 0;
   if (wk < arrive) return;
   const r = staffR(state.teamId, 'scout');
-  let n = wk === arrive && arrive > 0 ? 1 : 0;
+  let n = wk === arrive && sc.fresh ? 1 : 0;   // bei Ankunft in einer neuen Region gibt es sicher einen ersten Bericht
+  sc.fresh = false;
   if (Math.random() < 0.3 + (r >= 70 ? 0.2 : 0) + (r >= 85 ? 0.2 : 0)) n++;
   if (!n) return;
   for (let i = 0; i < n; i++) { const pr = mkProspect(sc.region, r); pr.found = wk; sc.reports.unshift(pr); }
@@ -1605,11 +1646,14 @@ function academyTick() {
 /* ---------- Fahrzeugentwicklung ---------- */
 const engCapped = () => { const t = playerTeam(); return !isWorks(t) && t.car.engine >= engCap(t) - 0.05; };
 const tdFactor = () => 0.75 + staffR(state.teamId, 'td') / 200;
+// Aufholbonus: je weiter dein Auto in einem Bereich hinter dem Liga-Schnitt liegt, desto mehr bringt ein Upgrade (bis +50 %), vorne etwas weniger
+const areaAvg = a => { const ts = aiTeams(); return ts.reduce((x, t) => x + t.car[a], 0) / Math.max(1, ts.length); };
+const catchUp = a => a === 'rel' ? 1 : clamp(1 + (areaAvg(a) - playerTeam().car[a]) * 0.06, 0.8, 1.5);
 function partSpec(area, part, express) {
   const lvl = playerTeam().car[area], td = staffR(state.teamId, 'td');
   let cost = part[2] * M * eco() * (1 + Math.max(0, lvl - 70 - lvlOff()) * 0.04) * (1 - 0.06 * (facLvl('lab') - 1));
   let weeks = Math.max(1, Math.round(part[4] * (1.25 - td / 200) * (1 - 0.08 * (facLvl('factory') - 1))));
-  const gain = part[3] * clamp(1.15 - (lvl - 60) / 45, 0.3, 1) * tdFactor() * (1 + 0.05 * (facLvl('wind') - 1));
+  const gain = part[3] * 1.05 * catchUp(area) * tdFactor() * (1 + 0.05 * (facLvl('wind') - 1));
   if (express) { cost *= 1.5; weeks = Math.max(1, Math.ceil(weeks * 0.55)); }
   return { cost: round01(cost), weeks, gain };
 }
@@ -1621,7 +1665,8 @@ function advanceWeek(w) {
   if (w <= state.week) return;
   const from = state.week;
   state.week = w;
-  for (let wk = Math.floor(from) + 1; wk <= w; wk++) { scoutWeek(wk); offerWeek(wk); }
+  for (let wk = Math.floor(from) + 1; wk <= w; wk++) { state.week = wk; scoutWeek(wk); offerWeek(wk); if (wk <= 0 && state.round === 0) preWeek(wk); }
+  state.week = w;
   const b = state.build;
   if (b && b.done <= w) {
     if (b.k === 'academy') state.academy.level = b.to; else state.fac[b.k] = b.to;
@@ -1966,14 +2011,14 @@ function qBoxPoint(teamId, slot) {
   return [q[0] + n[0] * 15 + dx / l * o, q[1] + n[1] * 15 + dy / l * o];
 }
 /* ---------- Qualifying-Bildschirm: aufgebaut wie das Rennen ---------- */
+function qWxIcon() { const wk = state.weekend, w = wk.initWet; return w > 0.6 ? '🌧️' : w > 0.25 ? '🌦️' : w > 0.12 ? '☁️' : wk.plan.length ? '⛅' : '☀️'; }
 function qualiScreenHTML() {
-  const tr = curTrack(), wk = state.weekend, wet = wk.initWet;
-  const icon = wet > 0.6 ? '🌧️' : wet > 0.25 ? '🌦️' : wk.plan.length ? '☁️' : '☀️';
+  const tr = curTrack(), wk = state.weekend;
   return `<div class="race qscreen">
     <div class="rbar">
       <button class="iconbtn qback" data-act="qback" aria-label="Zurück">‹</button>
       <div class="lapc"><small class="trn">${esc(tr.name)}</small><b><span class="rl">Quali</span> <span id="qClockT"></span></b></div>
-      <div class="weather qwx" title="${esc(wetLabel(wet) + ' · ' + wk.forecast)}"><span class="wi">${icon}</span>${wk.fc && Math.max(...wk.fc.map(x => x.p)) >= 30 ? '<small>Regen<br>möglich</small>' : ''}</div>
+      <button class="wxbtn${wk.fc && Math.max(...wk.fc.map(x => x.p)) >= 30 ? ' warn' : ''}" data-act="wxinfo" aria-label="Wetterbericht">${qWxIcon()}</button>
       <div class="spd"><button id="qPauseBtn" data-act="qpause">⏸</button>${SPEED_LABELS.map((l, i) => `<button data-act="qspeed" data-v="${i}">${l}</button>`).join('')}</div>
     </div>
     <div class="trackwrap">
@@ -2432,6 +2477,7 @@ function step(dt) {
     if (c.plan && prevRel < -PIT_IN && rel >= -PIT_IN) {
       if (R.chequered || c.lap >= R.total - 1) c.plan = null; else enterPitLane(c);
     }
+    if (!c.evDone && c.lap > 0 && !c.pit && c.dist - c.lap * L >= (c.evAt || 0.5) * L) { c.evDone = true; lapEvents(c); if (c.dnf) continue; }
     secTick(c);
     if (c.dist >= (c.lap + 1) * L) crossLine(c);
   }
@@ -2488,7 +2534,7 @@ function contact(a, b, failed) {
     victim.crashed = true; victim.injury = Math.random() < 0.08 && canInjure(victim) ? randi(1, 2) : 0;
     retire(victim, 'Kollision');
     penalize(Math.random() < 0.75 ? a : b, true);
-    neutralize(0.6, 0.15);
+    neutralize(0.85, 0.1);
     return;
   }
   const dmg = rand(0.2, 0.7);
@@ -2628,8 +2674,7 @@ function crossLine(c) {
   if (!neutral() && isLeader(c) && c.lap > 1 && Math.random() < 0.003) deployVSC('Trümmerteile auf der Strecke');
   if (R.sc.active && c.lap >= R.sc.endLap && isLeader(c)) { R.sc.active = false; log('🟢 Safety-Car rein – Rennen frei!', 'sc'); }
   if (c.dtPen && !c.pit && !neutral()) { c.dtPen = false; c.stall += rand(15, 18); log('🚩 ' + lastName(c.d.name) + ': Durchfahrt abgesessen', c.isP ? 'bad' : ''); }
-  lapEvents(c);
-  if (c.dnf) return;
+  c.evAt = rand(0.1, 0.9); c.evDone = false;   // Zwischenfälle passieren irgendwo auf der Runde – nicht an der Box
   if (!c.isP || c.auto) { c.mode = aiMode(c); c.engine = aiEngine(c); }
   if (c.isP && c.lift && !c.liftWarned) { c.liftWarned = true; log('⛽ ' + lastName(c.d.name) + ': Sprit knapp – spart', 'bad'); }
   c.noise = lapNoise(c);
@@ -2644,6 +2689,7 @@ function onDecision(c) {
 
 function lapEvents(c) {
   const R = race, w = R.wet, dry = isDry(c.tyre);
+  if (c.pit || c.finished || c.dnf) return;
   if (!neutral() && !c.pit) {
     const off = lvlOff();   // Fehlerrisiko relativ zum Niveau der Liga
     let pErr = Math.max(0.0015, (100 - (c.d.cons - off)) * 0.0006 - 0.0011) * (1.25 - (c.engR - off * 0.6) / 200);   // Konstanz: deutlich weniger Fehler
@@ -2662,7 +2708,7 @@ function lapEvents(c) {
       if (Math.random() < crashP) {
         c.crashed = true; c.injury = Math.random() < 0.1 && canInjure(c) ? randi(1, 2) : 0;
         retire(c, 'Unfall');
-        neutralize(0.45, 0.15);
+        neutralize(0.8, 0.15);   // Unfall: fast immer Safety-Car
         return;
       }
       const loss = rand(2, 7);
@@ -2675,7 +2721,7 @@ function lapEvents(c) {
   if (isDry(c.tyre) && c.wear > 0.7 && !neutral() && Math.random() < (c.wear - 0.7) * 0.55) {
     if (Math.random() < 0.18) {   // Reifen platzt, Auto schwer beschädigt
       log('💥 Reifenplatzer: ' + lastName(c.d.name), c.isP ? 'bad' : '');
-      retire(c, 'Reifenplatzer'); neutralize(0.15, 0.35); return;
+      retire(c, 'Reifenplatzer'); neutralize(0.8, 0.15); return;
     }
     c.stall += rand(9, 14); c.wear = 1; c.dmg = Math.min(1.5, c.dmg + rand(0.05, 0.3));
     if (!c.plan) c.plan = makePlan(c, autoTyre(c));
@@ -2709,7 +2755,7 @@ function deployVSC(reason) {
 }
 // Nach einem Zwischenfall: Safety-Car (pSC), Virtual Safety Car (pVSC) oder weiterfahren
 function neutralize(pSC, pVSC) {
-  const r = Math.random(); pSC *= (race.tr.scr || 1);
+  const r = Math.random(); pSC = pSC >= 0.7 ? clamp(pSC * (0.85 + 0.15 * (race.tr.scr || 1)), 0.6, 0.95) : pSC * (race.tr.scr || 1);
   if (r < pSC) deploySC();
   else if (r < pSC + pVSC) deployVSC();
 }
@@ -2855,6 +2901,11 @@ function finishRace() {
   });
 
   updateMood(cls);
+  // Starke Ersatzfahrer wollen fahren: je besser das Team (und damit je kleiner die Chance aufs Cockpit), desto schneller sinkt die Laune
+  state.drivers.filter(d => d.role === 'reserve' && d.teamId && !d.loan && drvOvr(d) - lvlOff() >= 72).forEach(d => {
+    const tt = teamTier(d.teamId), drop = (tt === 'top' ? 3 : tt === 'mid' ? 2 : 1.2) * (drvOvr(d) - lvlOff() >= 78 ? 1.3 : 1);
+    d.mood = clamp(moodOf(d) - drop, 0, 100);
+  });
   // Leute anderer Teams: Stimmung schwankt mit den Ergebnissen ihres Teams
   const exp2 = id => 2 * carRank(id) - 0.5;
   state.drivers.concat(state.staff).forEach(x => {
@@ -2875,12 +2926,13 @@ function finishRace() {
   down.forEach(x => notes.push('📉 ' + staffTitle(x) + ' ' + x.name + ' (' + x.age + ') baut ab – Rating jetzt ' + x.rating + '.'));
 
   // KI-Teams entwickeln ihre Autos weiter
-  const engGain = {};
+  const engGain = {}, avgCar = state.teams.reduce((x, t) => x + ovr(t.car), 0) / state.teams.length;
   if (state.makers) Object.keys(state.makers).forEach(k => { const m = state.makers[k], b = m.eng; m.eng = Math.min(99, m.eng + rand(0, 1.3) * 0.5); engGain[k] = m.eng - b; });
   state.teams.slice().sort((a, b) => (isWorks(b) ? 1 : 0) - (isWorks(a) ? 1 : 0)).forEach(t => {
     if (t.id === pT.id) return;
     // KI-Entwicklung im Rahmen des Budgets: reiche Teams schneller, arme langsamer (≈ +3 bis +7 pro Bereich und Saison)
-    const fc = t.fac || facOf(t), f = 0.6 * Math.pow(t.sponsor / (7 * M * eco() * RF), 1.3) * (0.85 + 0.05 * (fc.factory + fc.wind) / 2);
+    // Wer weit vor dem Liga-Schnitt liegt, entwickelt langsamer (Abflachung oben), Nachzügler etwas schneller
+    const fc = t.fac || facOf(t), lead = ovr(t.car) - avgCar, f = 0.5 * Math.pow(t.sponsor / (7 * M * eco() * RF), 1.3) * (0.85 + 0.05 * (fc.factory + fc.wind) / 2) * clamp(1 - lead * 0.06, 0.3, 1.3);
     ['aero', 'engine', 'chassis'].forEach(a => {
       const before = t.car[a];
       t.car[a] = Math.min(99, before + rand(0, 1.3) * f);
@@ -2888,7 +2940,8 @@ function finishRace() {
     });
     t.car.rel = Math.min(99, t.car.rel + rand(0, 0.8));
   });
-  if (!isWorks(pT) && pT.eng.partner && engGain[pT.eng.sup]) pT.car.engine = Math.max(pT.car.engine, Math.min(engCap(pT), pT.car.engine + engGain[pT.eng.sup] * 0.5));
+  // Kundenmotor: Werkspartner bekommen die Hälfte jeder Weiterentwicklung des Herstellers, normale Kunden knapp ein Drittel
+  if (!isWorks(pT) && engGain[pT.eng.sup]) pT.car.engine = Math.max(pT.car.engine, Math.min(engCap(pT), pT.car.engine + engGain[pT.eng.sup] * (pT.eng.partner ? 0.5 : 0.3)));
   mgmtAfterRace(cls, notes);
   state.evStrike = false;
   randomEvent(notes);
@@ -3186,10 +3239,51 @@ function drawRace() {
 }
 
 function liveForecast() {   // nächster Vorhersage-Abschnitt mit nennenswertem Regenrisiko
-  const fc = race.fc; if (!fc) return '';
-  const now = race.time / 60, nx = fc.filter(x => x.m + 5 > now).slice(0, 3);
-  const hit = nx.find(x => x.p >= 30);
-  return hit ? '☔ ' + (hit.m <= now ? 'jetzt' : 'in ' + Math.round(hit.m - now) + '′') + ' ' + hit.p + ' %' : '';
+  const fc = race.fc; if (!fc) return null;
+  const now = race.time / 60;
+  return fc.filter(x => x.m + 5 > now).slice(0, 3).find(x => x.p >= 30) || null;
+}
+// Ein Symbol für die Lage jetzt: Regen, nasse Strecke oder Regen im Anmarsch
+function raceWxIcon() {
+  const R = race, rain = rainAt(R.plan || [], Math.max(0, leaderLap())), hit = liveForecast();
+  if (rain > 0.45 || R.wet > 0.7) return '🌧️';
+  if (rain > 0) return '🌦️';
+  if (R.wet > 0.12) return '☁️';
+  if (hit && hit.p >= 50) return '🌥️';
+  return hit ? '⛅' : '☀️';
+}
+const tyreAdvice = w => ({ D: 'Trockenreifen', I: 'Intermediates', W: 'Regenreifen' })[idealFor(w)];
+function wxSheetHTML() {
+  const R = raceView ? race : null;
+  if (!R) {   // Qualifying: Vorhersage fürs Wochenende
+    const wk = state.weekend, tr = curTrack(), fc = wk.fc || (wk.fc = makeFcBar(wk.plan, tr));
+    return sheetHead('🌤️ Wetterbericht') + `
+      <div class="wxnow"><span class="wi">${qWxIcon()}</span><div><b>${wetLabel(wk.initWet)}</b><small>Strecke ${Math.round(wk.initWet * 100)} % nass · passend: ${tyreAdvice(wk.initWet)}</small></div></div>
+      <div class="cap">Vorhersage fürs Rennen</div>
+      <p class="small">${esc(forecastText(wk.plan, tr, fc))}</p>
+      ${fcBarHTML(fc)}
+      <p class="muted small">Regenwahrscheinlichkeit in 5-Minuten-Abschnitten ab dem Start. Je weiter weg, desto ungenauer.</p>
+      <button class="btn wide" data-act="closesheet">Schließen</button>`;
+  }
+  const now = R.time / 60, lap = Math.max(0, leaderLap()), rain = rainAt(R.plan || [], lap);
+  const lapMin = lapSecOf(R.tr) / 60, rest = (R.fc || []).filter(x => x.m + 5 > now);
+  const mx = rest.length ? Math.max(...rest.map(x => x.p)) : 0, hit = liveForecast();
+  const atLap = m => Math.min(R.total, Math.max(1, Math.round(m / lapMin) + 1));
+  let msg;
+  if (rain > 0) {
+    const dry = rest.find(x => x.m > now && x.p < 30);
+    msg = (rain > 0.45 ? '🌧️ Es regnet kräftig.' : '🌦️ Es regnet leicht.') + ' ' + (dry ? 'Laut Vorhersage lässt es in etwa ' + Math.round(dry.m - now) + ' Minuten nach (≈ Runde ' + atLap(dry.m) + ').' : 'Ein Ende ist bis Rennende nicht in Sicht.');
+  } else if (hit) {
+    msg = '☔ ' + (hit.m <= now ? 'Jetzt' : 'In etwa ' + Math.round(hit.m - now) + ' Minuten (≈ Runde ' + atLap(hit.m) + ')') + ' ' + hit.p + ' % Regenrisiko.';
+  } else msg = mx >= 30 ? '⛅ Später im Rennen ist Regen möglich (bis ' + mx + ' %).' : '☀️ Bis zum Rennende wird kein Regen erwartet.';
+  const trend = rain > R.wet + 0.05 ? ' · wird nasser' : rain < R.wet - 0.05 && R.wet > 0.12 ? ' · trocknet ab' : '';
+  return sheetHead('🌤️ Wetterbericht') + `
+    <div class="wxnow"><span class="wi">${raceWxIcon()}</span><div><b>${wetLabel(R.wet)}</b><small>Strecke ${Math.round(R.wet * 100)} % nass${trend} · passend: ${tyreAdvice(R.wet)}</small></div></div>
+    <p class="small">${msg}</p>
+    <div class="cap">Regenrisiko bis Rennende</div>
+    ${rest.length ? fcBarHTML(R.fc, now) : '<p class="muted small">Keine Vorhersage mehr – das Rennen ist fast vorbei.</p>'}
+    <p class="muted small">5-Minuten-Abschnitte ab jetzt (eine Runde ≈ ${fmtNum(lapMin * 60, 0)} s). Je weiter weg, desto ungenauer. Bei starkem Regen braucht es Regenreifen, auf feuchter Strecke Intermediates.</p>
+    <button class="btn wide" data-act="closesheet">Schließen</button>`;
 }
 function orderText() {
   const o = race.order;
@@ -3272,9 +3366,10 @@ function updateTower(order) {
 function updateRaceUI() {
   const R = race, order = raceOrder();
   $('#rLap').textContent = Math.min(R.total, leaderLap() + (R.chequered ? 0 : 1)) + '/' + R.total;
-  const icon = R.raining ? (R.wet > 0.6 ? '🌧️' : '🌦️') : (R.wet > 0.12 ? '☁️' : '☀️');
-  const fc = liveForecast();
-  $('#rWeather').innerHTML = `<span class="wi">${icon}</span><span><b>${wetLabel(R.wet)}</b>${fc ? '<small>' + fc + '</small>' : ''}</span>`;
+  const wi = raceWxIcon(), hit = liveForecast(), wxEl = $('#rWeather');
+  if (wxEl.dataset.i !== wi) { wxEl.dataset.i = wi; wxEl.textContent = wi; }
+  wxEl.classList.toggle('warn', !!hit && !R.raining);
+  if (ui.sheet && ui.sheet.kind === 'wx' && (R.frameN = (R.frameN || 0) + 1) % 30 === 0) renderSheet();
   const scb = $('#scBanner');
   scb.classList.toggle('hidden', !neutral());
   scb.classList.toggle('vsc', R.vsc.active);
@@ -3345,6 +3440,7 @@ const sheetHead = (title) => `<div class="sh-h"><b>${title}</b><button class="ic
 const segBtns = (obj, cur, act, i) => `<div class="seg">${Object.keys(obj).map(k => `<button data-act="${act}" data-i="${i}" data-v="${k}" class="${cur === k ? 'on' : ''}">${obj[k]}</button>`).join('')}</div>`;
 
 const SHEETS = {
+  wx() { return wxSheetHTML(); },
   backup() {
     const has = !!localStorage.getItem(SAVE_KEY);
     return sheetHead('💾 Spielstand sichern & laden') + `
@@ -3428,10 +3524,17 @@ function hqHeader() {
   const t = playerTeam();
   return `<header class="hqhead" style="--tc:${t.color}">
     <div class="hrow">${ui.tab !== 'home' ? '<button class="iconbtn back" data-act="tohq" aria-label="Zurück zur Zentrale">‹</button>' : ''}<div class="tname"><span class="dot"></span>${esc(t.name)}</div><button class="iconbtn" data-act="menu" aria-label="Hauptmenü">☰</button></div>
-    <div class="hrow"><div class="sub">${esc(LEAGUES[state.league.id].name)} · S${state.season} · Woche ${state.week} · Rennen ${Math.min(state.round + 1, state.calendar.length)}/${state.calendar.length}</div><div class="money${state.money < 0 ? ' neg' : ''}">${fmtMoney(state.money)}</div></div>
+    <div class="hrow"><div class="sub">${esc(LEAGUES[state.league.id].name)} · S${state.season} · ${weekLabel(state.week)} · Rennen ${Math.min(state.round + 1, state.calendar.length)}/${state.calendar.length}</div><div class="money${state.money < 0 ? ' neg' : ''}">${fmtMoney(state.money)}</div></div>
   </header>`;
 }
 
+function podiumHTML(r) {
+  const top = r.rows.slice(0, 3).filter(x => x.gap.indexOf('Ausfall') !== 0);
+  if (top.length < 3) return '';
+  const slot = (x, k) => { const d = drv(x.id), t = team(d.teamId) || { color: '#555', name: '' };
+    return `<div class="pod p${k + 1}${x.isP ? ' me' : ''}" style="--tc:${t.color}">${face(d)}<b>${esc(lastName(d.name))}</b><small>${esc(t.name)}</small><div class="step">${k + 1}</div></div>`; };
+  return `<section class="card podium">${[1, 0, 2].map(k => slot(top[k], k)).join('')}</section>`;
+}
 const R_SCREENS = {
   quali() { return qualiScreenHTML(); },
   start() {
@@ -3578,7 +3681,7 @@ const R_SCREENS = {
     return `<div class="race">
       <div class="rbar">
         <div class="lapc"><small class="trn">${esc(race.tr.name)}</small><b><span class="rl">Rd</span> <span id="rLap"></span></b></div>
-        <div id="rWeather" class="weather"></div>
+        <button id="rWeather" class="wxbtn" data-act="wxinfo" aria-label="Wetterbericht"></button>
         <div class="spd">
           <button id="pauseBtn" data-act="pause">⏸</button>
           ${SPEED_LABELS.map((l, i) => `<button data-act="speed" data-v="${i}">${l}</button>`).join('')}
@@ -3605,6 +3708,7 @@ const R_SCREENS = {
     return `<header class="plainhead"><h1>Ergebnis · ${esc(r.track)}</h1></header>
     <main class="hqmain">
       ${r.notes && r.notes.length ? `<section class="card warn">${r.notes.map(esc).join('<br>')}</section>` : ''}
+      ${podiumHTML(r)}
       <section class="card">
         <div class="cap">Endstand${r.wasWet ? ' · Regenrennen' : ''}</div>
         <div class="qlist">${r.rows.map(x => {
@@ -3796,14 +3900,20 @@ const HQ_TABS = {
     const inW = CAL_WEEKS[state.round] - state.week;
     const exp = state.round >= 10 ? expiring() : [];
     // schlankes Startmenü: nächstes Rennen, Themen-Kacheln, nur wichtige Hinweise
-    const alerts = [state.offers.length ? ['market', `📨 <b>${state.offers.length} Transferangebot${state.offers.length > 1 ? 'e' : ''}</b> eingegangen – ansehen ›`] : null,
+    const apps = myApps();
+    const alerts = [apps.length ? ['market', `📩 <b>${apps.length} Bewerbung${apps.length > 1 ? 'en' : ''}</b> – Fahrer wollen zu dir ›`] : null, state.offers.length ? ['market', `📨 <b>${state.offers.length} Transferangebot${state.offers.length > 1 ? 'e' : ''}</b> eingegangen – ansehen ›`] : null,
       state.inv.offer ? ['office', '🤝 <b>Investor</b> wartet auf Antwort – ansehen ›'] : null,
       exp.length ? ['team', `⚠️ Verträge laufen aus: ${exp.map(x => esc(lastName(x.name))).join(', ')} – verlängern ›`] : null].filter(Boolean);
-    return `${minusCard()}<section class="card next">
+    const pre = inPre() ? `<section class="card next pre">
+        <div class="cap">🛠️ Saisonvorbereitung · noch ${-state.week} ${-state.week === 1 ? 'Woche' : 'Wochen'}</div>
+        <p class="small">Keine Rennen – Zeit, den Kader fürs Jahr zusammenzustellen: Fahrer verkaufen, verleihen oder holen (jetzt wechseln sie am ehesten), Bewerbungen prüfen und Upgrades starten, die schon im ersten Rennen fertig sind.</p>
+        <button class="btn big wide" data-act="preweek">⏩ Eine Woche weiter</button>
+      </section>` : '';
+    return `${minusCard()}${pre}<section class="card next">
         <div class="cap">Nächstes Rennen · ${state.round + 1}/${state.calendar.length} · ${inW > 0 ? 'in ' + inW + (inW === 1 ? ' Woche' : ' Wochen') : 'diese Woche'}</div>
         <div class="nexttop"><canvas id="miniCv" class="mini sm"></canvas><div><h2>${esc(tr.name)}</h2><div class="muted">${esc(tr.country)} · ${tr.laps} Runden · Regen ${Math.round(tr.rain * 100)} %</div></div></div>
         ${state.calendar[state.round].cancel ? `<p class="small neg">⛈️ Abgesagt: ${esc(state.calendar[state.round].cancel)}</p>` : state.calendar[state.round].heat ? '<p class="small neg">🌡️ Hitzewelle: Reifen verschleißen schneller</p>' : ''}
-        <button class="btn primary big wide" data-act="weekend">${state.calendar[state.round].cancel ? 'Weiter – Rennen fällt aus ›' : state.weekend ? 'Weiter zum Rennwochenende ›' : 'Zum Rennwochenende ›'}</button>
+        <button class="btn primary big wide" data-act="weekend">${state.calendar[state.round].cancel ? 'Weiter – Rennen fällt aus ›' : state.weekend ? 'Weiter zum Rennwochenende ›' : inPre() ? 'Vorbereitung beenden – zum 1. Rennen ›' : 'Zum Rennwochenende ›'}</button>
       </section>
       ${boardCard(true)}
       ${alerts.length ? `<section class="card alerts">${alerts.map(a => `<button class="alert" data-act="tab" data-tab="${a[0]}">${a[1]}</button>`).join('')}</section>` : ''}
@@ -3818,7 +3928,7 @@ const HQ_TABS = {
     return `${offersCard()}${investorCard()}${legacyCard()}
       ${state.projects.length ? `<section class="card"><div class="cap">Fabrik · ${state.projects.length}/${factorySlots()} Projekte</div>${state.projects.map(projRow).join('')}</section>` : ''}
       ${state.build ? `<section class="card"><div class="cap">Baustelle</div>${buildRow()}</section>` : ''}
-      ${state.news.length ? `<section class="card"><div class="cap">Neuigkeiten</div>${state.news.slice(0, 8).map(n => `<div class="news">${esc(n.txt)}<small>S${n.s} · Woche ${n.w}</small></div>`).join('')}</section>` : ''}
+      ${state.news.length ? `<section class="card"><div class="cap">Neuigkeiten</div>${state.news.slice(0, 8).map(n => `<div class="news">${esc(n.txt)}<small>S${n.s} · ${weekLabel(n.w)}</small></div>`).join('')}</section>` : ''}
       <section class="card">
         <div class="cap">Dein Team</div>
         <div class="stats3"><div><b>P${pos}</b><small>Konstrukteure</small></div><div><b>${pt.pts}</b><small>Punkte</small></div><div><b>${Math.round(ovr(pt.car))}</b><small>Auto-Wert</small></div></div>
@@ -3865,10 +3975,12 @@ const HQ_TABS = {
       const refused = x.refused === rk;
       return `<button class="mrow${refused ? ' refused' : ''}" data-act="deal" data-id="${x.id}">${face(x, 'sm')}<span class="rt ${rateCls(r)}">${r}</span><span class="mi"><b>${esc(x.name)}</b><small>${role} · ${x.age} J. · ${x.nat}${extra}</small><small>${x.ext ? `<i class="tdot" style="background:${x.ext.color}"></i>${esc(x.ext.team)} · ${esc(x.ext.lg)} (Stufe ${x.ext.tier})` : t ? `<i class="tdot" style="background:${t.color}"></i>${esc(t.name)} · bis S${x.contract}` : '<span class="pos">Vertragsfrei</span>'}${refused ? ' · <span class="neg">lehnt ab</span>' : ''}${wantsToStay(x) ? ' · <span class="neg">🔒 will bleiben</span>' : ''}</small></span><span class="mr"><b>${fmtMoney(dem)}</b><small>pro Jahr</small><small>${fee ? 'Ablöse ' + fmtMoney(fee) : 'ablösefrei'}</small></span></button>`;
     }).join('');
-    return `${offersCard()}<section class="card"><div class="seg">${Object.keys(kinds).map(k => `<button data-act="mkt" data-v="${k}" class="${ui.mkt === k ? 'on' : ''}">${kinds[k]}</button>`).join('')}</div>
+    const apps = myApps();
+    const appCard = apps.length ? `<section class="card"><div class="cap">📩 Bewerbungen · ${apps.length}</div><p class="muted small" style="margin:0 0 6px">Diese Fahrer wollen zu dir: günstiger und eher bereit zu unterschreiben.</p>${apps.map(x => `<button class="mrow" data-act="deal" data-id="${x.id}">${face(x, 'sm')}<span class="rt ${rateCls(ratingOf(x))}">${ratingOf(x)}</span><span class="mi"><b>${esc(x.name)}</b><small>${x.role === 'free' ? 'vertragsfrei' : (x.role === 'reserve' ? 'Ersatz' : 'Stamm') + ' bei ' + esc(team(x.teamId).name)} · ${x.age} J. · ${moodLabel(moodOf(x)).join(' ')}</small></span><span class="mr"><b>${fmtMoney(demandOf(x))}</b><small>pro Jahr</small><small>${feeOf(x) ? 'Ablöse ' + fmtMoney(feeOf(x)) : 'ablösefrei'}</small></span></button>`).join('')}</section>` : '';
+    return `${offersCard()}${appCard}<section class="card"><div class="seg">${Object.keys(kinds).map(k => `<button data-act="mkt" data-v="${k}" class="${ui.mkt === k ? 'on' : ''}">${kinds[k]}</button>`).join('')}</div>
       ${ui.mkt === 'staff' ? `<div class="seg" style="margin-top:6px">${[['', 'Alle'], ['td', '📐 Techn. Dir.'], ['pit', '🔧 Boxencrew'], ['scout', '🔭 Scout']].map(r => `<button data-act="mktrole" data-v="${r[0]}" class="${(ui.mktRole || '') === r[0] ? 'on' : ''}">${r[1]}</button>`).join('')}</div>` : ''}
       ${`<div class="seg" style="margin-top:6px"><button data-act="mktfree" data-v="0" class="${!ui.mktFree ? 'on' : ''}">Alle</button><button data-act="mktfree" data-v="1" class="${ui.mktFree ? 'on' : ''}">Nur vertragsfrei</button></div>`}
-      <p class="muted small" style="margin:8px 0 0">Budget ${fmtMoney(state.money)} · Tippe auf eine Person, um ein Angebot zu machen. Spieler anderer Teams kosten Ablöse.${ui.mkt === 'drivers' ? '<br>⬆️⬇️↔️ = Fahrer aus einer anderen Liga: aus höheren Ligen stärker, aber teurer; aus unteren Ligen günstig. Sie wechseln alle 4 Rennen.' : ''}</p></section>
+      <p class="muted small" style="margin:8px 0 0">Budget ${fmtMoney(state.money)} · Tippe auf eine Person, um ein Angebot zu machen. Spieler anderer Teams kosten Ablöse.${ui.mkt !== 'drivers' ? '' : inPre() ? ' <b>Transferfenster offen:</b> In der Vorbereitung wechseln Fahrer am ehesten.' : ' Während der Saison wechseln Fahrer mit Vertrag nur selten – am besten in der Saisonvorbereitung.'}${ui.mkt === 'drivers' ? '<br>⬆️⬇️↔️ = Fahrer aus einer anderen Liga: aus höheren Ligen stärker, aber teurer; aus unteren Ligen günstig. Sie wechseln alle 4 Rennen.' : ''}</p></section>
       <div class="mlist">${rows || '<p class="muted">Niemand gefunden.</p>'}</div>`;
   },
 
@@ -4296,11 +4408,18 @@ function startWeekend() {
 }
 
 const ACT = {
+  preweek() {
+    if (!inPre()) return;
+    advanceWeek(state.week + 1);
+    toast(state.week >= 0 ? '🏁 Vorbereitung beendet – die Saison kann starten!' : '⏩ Noch ' + (-state.week + 1) + ' Wochen Vorbereitung');
+    save(); refreshHQ();
+  },
   hier(d) { state.hier = d.v === 'equal' ? { mode: 'equal', first: (state.hier || {}).first || 0 } : { mode: 'n1', first: +d.v }; save(); refreshHQ(); },
   // --- Rennen ---
   mode(d) { const c = pcs()[+d.i]; if (!c || !running(c)) return; c.mode = d.m; c.auto = false; updateRaceUI(); },
   radio(d) { openSheet('radio', +d.i); },
   orders() { openSheet('orders'); },
+  wxinfo() { openSheet('wx'); },
   engine(d) { const c = pcs()[+d.i]; c.engine = d.v; c.auto = false; renderSheet(); updateRaceUI(); },
   style(d) { const c = pcs()[+d.i]; c.style = d.v; renderSheet(); updateRaceUI(); },
   block(d) {
@@ -4513,7 +4632,7 @@ const ACT = {
     if (sc.region === d.v) { toast((scout ? lastName(scout.name) : 'Dein Scout') + ' ist bereits in ' + R.name); return; }
     askConfirm('🧳 Scout umsetzen?', `Soll ${scout ? '<b>' + esc(scout.name) + '</b>' : 'dein Scout'} nach <b>${R.name}</b> reisen?<br><br>• Reisekosten: <b>${fmtMoney(cost)}</b><br>• Er braucht <b>1–2 Wochen</b> für Anreise und Einarbeitung, bevor die ersten Berichte kommen.<br>• Bisherige Berichte bleiben erhalten.`, '🧳 Losschicken', () => {
       if (state.money < cost) { toast('Nicht genug Budget'); return; }
-      state.money -= cost; sc.region = d.v; sc.arrive = Math.floor(state.week) + randi(1, 2);
+      state.money -= cost; sc.region = d.v; sc.arrive = Math.floor(state.week) + randi(1, 2); sc.fresh = true;
       pushNews('🧳 Chefscout reist nach ' + R.name + ' – erste Berichte ab Woche ' + sc.arrive + '.');
       save(); ui.flash = 'scout'; toast('🧳 Scout reist nach ' + R.name + ' – erste Berichte ab Woche ' + sc.arrive); refreshHQ();
     });
@@ -4626,7 +4745,7 @@ const ACT = {
     const d = drv(o.pid), t = offerTeam(o);
     const html = o.kind === 'buy'
       ? `<b>${esc(d.name)}</b> wechselt für <b>${fmtMoney(o.fee)}</b> zu ${esc(t.name)}.<br><br>• Dein geschätzter Wert: ${fmtMoney(myValue(d))}${o.sellOn ? '<br>• Bei einem späteren Weiterverkauf erhältst du <b>15 %</b>' : ''}${d.role === 'race' ? '<br>• ⚠️ Das Cockpit wird frei – dein Ersatz rückt nach' : d.role === 'reserve' ? '<br>• ⚠️ Du hast danach keinen Ersatzfahrer mehr' : ''}<br>• Budget danach: ${fmtMoney(state.money + o.fee)}`
-      : `<b>${esc(d.name)}</b> fährt bis Ende Saison ${o.until} für ${esc(t.name)} – ${o.seat ? '<b>als Stammfahrer</b>: echte Rennpraxis, schnellste Entwicklung' : 'als Test- und Ersatzfahrer'}.<br><br>• Leihgebühr: ${fmtMoney(o.fee)}<br>• Der Akademieplatz ist so lange frei<br>• Danach geht es automatisch zurück in deine Akademie`;
+      : `<b>${esc(d.name)}</b> fährt bis Ende Saison ${o.until} für ${esc(t.name)} – ${o.seat ? '<b>als Stammfahrer</b>: echte Rennpraxis, schnellste Entwicklung' : 'als Test- und Ersatzfahrer'}.<br><br>• Leihgebühr: ${fmtMoney(o.fee)}<br>• ${d.role === 'junior' ? 'Der Akademieplatz ist so lange frei' : 'Dein Ersatzplatz ist so lange frei'}<br>• Danach geht es automatisch zurück ${d.role === 'junior' ? 'in deine Akademie' : 'zu dir (wenn der Vertrag noch läuft)'}`;
     askConfirm(o.kind === 'buy' ? '💰 Verkauf bestätigen?' : '🔁 Leihe bestätigen?', html, o.kind === 'buy' ? '✅ Verkaufen' : '✅ Ausleihen', () => acceptOffer(o));
   },
   offhaggle(dd) {
@@ -4731,7 +4850,13 @@ function newSeason() {
   const back = [];
   loaned().filter(d => d.loan.until < ns).forEach(d => {
     if ((d.loan.from || state.teamId) === state.teamId) back.push(d.name + ' (Tempo ' + Math.round(d.loan.pace0) + ' → ' + Math.round(d.pace) + ', ' + ((d.starts || 0) - d.loan.starts0) + ' Rennen)');
-    d.teamId = d.loan.from || state.teamId; d.role = 'junior'; d.seat = undefined; d.contract = 0; d.salary = 0;
+    const L = d.loan, mine = (L.from || state.teamId) === state.teamId;
+    d.teamId = L.from || state.teamId; d.seat = undefined;
+    if (L.role === 'reserve') {   // verliehener Ersatzfahrer: zurück auf seinen Platz, falls der noch frei ist
+      const r0 = reserveOf(d.teamId);
+      if ((!r0 || r0 === d) && (L.contract || 0) >= ns) { d.role = 'reserve'; d.contract = L.contract; d.salary = L.salary || drvSalary(d); }
+      else { delete d.loan; releasePerson(d); if (mine) back.push(d.name + ' – Vertrag ausgelaufen bzw. Platz vergeben, jetzt vertragsfrei'); return; }
+    } else { d.role = 'junior'; d.contract = 0; d.salary = 0; }
     delete d.loan;
   });
   state.offers = [];
@@ -4802,11 +4927,11 @@ function newSeason() {
     x.r0 = x.rating;
   });
   topUpFreeAgents();
-  state.teams.forEach(t => { if (t.id !== state.teamId) fillVacancies(t.id); });
+  state.teams.forEach(t => { if (t.id !== state.teamId || switched) fillVacancies(t.id); });   // nach Jobwechsel: auch das neue Team vollständig übernehmen
   state.season = ns; state.round = 0; state.week = 0; state.weekend = null; state.lastReport = null;
   state.projects.forEach(p => { p.start -= SEASON_WEEKS; p.done -= SEASON_WEEKS; });
   if (state.build) { state.build.start -= SEASON_WEEKS; state.build.done -= SEASON_WEEKS; }
-  state.scouting.arrive = Math.max(0, (state.scouting.arrive || 0) - SEASON_WEEKS);
+  state.scouting.arrive = Math.max(-PRE_WEEKS, (state.scouting.arrive || 0) - SEASON_WEEKS);
   if (state.engProj) { state.engProj.start -= SEASON_WEEKS; state.engProj.done -= SEASON_WEEKS; }
   // Motorlieferant wechseln
   // Liga wechseln (Aufstieg/Abstieg)
@@ -4827,7 +4952,7 @@ function newSeason() {
   state.board = { conf: switched ? 60 : rv.fired ? 50 : rv.conf, goal: boardGoal(), season: ns };
   state.mgr = rv.mgr; state.review = null;
   if (state.legacy && state.legacy.k === 'oldstar') { const d = drv(state.legacy.pid); if (!d || d.teamId !== state.teamId) state.legacy = null; }
-  advanceWeek(0.5); state.week = 0;
+  advanceWeek(0.5); state.week = -PRE_WEEKS; state.preMoves = 0;
   state.calendar = calendarFor(state.league.id);
   if (leaving.length) pushNews('👋 Verträge ausgelaufen: ' + leaving.join(', ') + ' ' + (leaving.length === 1 ? 'hat' : 'haben') + ' das Team verlassen.');
   if (devs.length) pushNews('🗓️ Entwicklung über den Winter: ' + devs.join(', ') + '.');
@@ -4835,7 +4960,7 @@ function newSeason() {
   sellOns.forEach(n => pushNews(n));
   endNotes.forEach(n => pushNews(n));
   pushNews('🏛️ Vorstandsziel Saison ' + ns + ': ' + goalText(state.board.goal) + '.');
-  pushNews('🏁 Saison ' + ns + ' beginnt!');
+  pushNews('🛠️ Saisonvorbereitung: ' + PRE_WEEKS + ' Wochen bis zum ersten Rennen – Zeit für Transfers und Upgrades.');
   save(); ui.tab = 'home'; show('hq');
 }
 

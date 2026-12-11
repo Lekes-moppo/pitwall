@@ -132,9 +132,12 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .lapc { display: flex; flex-direction: column; line-height: 1.1; min-width: 50px; }
 .lapc small { color: var(--mut); font-size: 10.5px; text-transform: uppercase; }
 .lapc b { font-size: 18px; font-variant-numeric: tabular-nums; }
-.weather { flex: 1; display: flex; align-items: center; gap: 6px; font-size: 13px; line-height: 1.15; min-width: 0; }
-.weather .wi { font-size: 22px; }
-.weather small { display: block; color: #90caf9; font-size: 11px; }
+.wxbtn { position: relative; flex: 0 0 auto; width: 40px; height: 36px; margin-right: auto; display: grid; place-items: center; font-size: 22px; background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 0; }
+.wxbtn.warn::after { content: ""; position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; border-radius: 50%; background: #42a5f5; box-shadow: 0 0 6px #42a5f5; }
+.wxnow { display: flex; align-items: center; gap: 12px; margin: 4px 0 10px; }
+.wxnow .wi { font-size: 40px; line-height: 1; }
+.wxnow b { display: block; font-size: 17px; }
+.wxnow small { display: block; color: var(--mut); font-size: 12.5px; }
 .spd { display: flex; gap: 3px; }
 .spd button { background: var(--card2); border: 1px solid var(--line); border-radius: 8px; padding: 5px 7px; font-size: 12px; font-weight: 700; min-width: 32px; }
 .spd button.on { background: var(--acc); border-color: var(--acc); color: #fff; }
@@ -443,8 +446,6 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .dp-b .qgo.armed { background: #e10600; border-color: #e10600; color: #fff; }
 .dp-b .qgo:disabled { opacity: .6; }
 .fo.on { opacity: 1; border-color: #1565c0; background: rgba(21,101,192,.35); }
-.qwx { flex: 1; min-width: 0; }
-.qwx small { display: block; color: #90caf9; font-size: 10.5px; line-height: 1.15; }
 
 /* v44: Sicherung */
 .filebtn { display: block; text-align: center; cursor: pointer; }
@@ -459,8 +460,8 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .tools button { width: 31px; height: 31px; font-size: 14px; border-radius: 9px; padding: 0; }
 .dp-b .qgo.abort { background: #3a2f10; border-color: #ffb300; color: #ffd54f; }
 /* Regenvorhersage-Leiste (5-Minuten-Abschnitte) */
-.fcbar { display: flex; gap: 3px; margin-top: 6px; overflow-x: auto; }
-.fcc { flex: 1; min-width: 34px; text-align: center; border-radius: 6px; padding: 4px 2px; background: rgba(30,136,229,var(--a)); border: 1px solid rgba(255,255,255,.08); }
+.fcbar { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 6px; }
+.fcc { flex: 1 0 15%; min-width: 44px; text-align: center; border-radius: 6px; padding: 4px 2px; background: rgba(30,136,229,var(--a)); border: 1px solid rgba(255,255,255,.08); }
 .fcc b { display: block; font-size: 12px; }
 .fcc small { display: block; font-size: 10px; color: #c9d3e2; }
 /* alle Reifen-Stints im Box-Menü */
@@ -468,3 +469,14 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .stintlist .st { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; background: var(--card2); border-radius: 8px; padding: 3px 7px; }
 .stintlist .st small { color: #8f97a6; }
 .stintlist .st.now { outline: 1px solid rgba(255,255,255,.25); }
+/* Podium mit Gesichtern (Ergebnis) */
+.podium { display: flex; align-items: flex-end; justify-content: center; gap: 8px; padding-bottom: 0; overflow: hidden; }
+.pod { flex: 1; max-width: 120px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; min-width: 0; }
+.pod .face { width: 58px; height: 58px; border: 2px solid var(--tc); }
+.pod.p1 .face { width: 72px; height: 72px; }
+.pod b { font-size: 13px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pod small { font-size: 10.5px; color: var(--mut); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pod .step { width: 100%; margin-top: 4px; border-radius: 8px 8px 0 0; background: linear-gradient(180deg, color-mix(in srgb, var(--tc) 55%, #2a2f3a), #1d212a); color: #fff; font-weight: 800; font-size: 20px; display: flex; align-items: center; justify-content: center; }
+.pod.p1 .step { height: 64px; } .pod.p2 .step { height: 46px; } .pod.p3 .step { height: 34px; }
+.pod.me b { color: #ffd54f; }
+.card.pre { border: 1px solid rgba(255,213,79,.35); }

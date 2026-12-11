@@ -22,6 +22,8 @@ Eigenständiger, deutschsprachiger Rennstall-Manager als installierbare Web-App.
 - Qualifying live: `qInit`, `qTick`, `qGo`, `qAbort`, `finishQuali`.
 - Kamera: nur Gesten (`attachCamGestures`), Werte in `ui.camFree`.
 - Ligen: Stufe 1–5, Leistungs-Verschiebung `lvlOff()`, Geld-Faktor `eco()`.
+- Saisonablauf: jede Saison (auch die erste) beginnt mit `PRE_WEEKS` Wochen Vorbereitung (`state.week` −4 … 0, `inPre()`), Wochenschritt `ACT.preweek` → `advanceWeek` → `preWeek` (Bewerbungen, Wechsel unzufriedener Ersatzfahrer). Rennen in `CAL_WEEKS`. Transferfenster: in der Vorbereitung viele Wechsel, in der Saison wenige.
+- Autoentwicklung: Spieler-Upgrades mit Aufholbonus `catchUp(area)`, KI-Entwicklung in `finishRace` (flacht oben ab), 15 % Angleichung an die Liga in `newSeason`.
 
 ## Tests
 Echte Spiel-Tests laufen im unsichtbaren Edge-Browser (PowerShell):
