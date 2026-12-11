@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 63;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 66;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -893,12 +893,37 @@ const freeSeat = () => { const s = raceSeats(state.teamId); const f = [0, 1].fin
 const juniors = () => state.drivers.filter(d => d.teamId === state.teamId && d.role === 'junior');
 // Wer fährt am Wochenende? Verletzte Stammfahrer werden vom Ersatzfahrer vertreten.
 function lineup(teamId) {
-  const res = reserveOf(teamId);
+  const res = reserveOf(teamId), sub = state.drivers.find(x => x.role === 'standin' && x.teamId === teamId);
   let resUsed = false;
   return raceSeats(teamId).map(d => {
     if (d.injured > 0 && res && !res.injured && !resUsed) { resUsed = true; return res; }
+    if (d.injured > 0 && sub) return sub;
     return d;
   });
+}
+// Notfahrer: springt ein, wenn ein Stammfahrer ausfällt und kein (gesunder) Ersatzfahrer da ist – schwach und teuer, nur für ein Rennen
+const hasSub = teamId => { const r = reserveOf(teamId); return !!(r && !r.injured); };
+function releaseStandIns() {
+  state.drivers.filter(x => x.role === 'standin').forEach(x => { x.role = 'free'; x.teamId = null; x.seat = undefined; x.subFee = 0; });
+}
+function pickStandIns(notes) {
+  releaseStandIns();
+  state.teams.forEach(t => {
+    const hurt = raceSeats(t.id).find(d => d.injured > 0);
+    if (!hurt || hasSub(t.id)) return;
+    const pool = freeDrivers().filter(d => !d.retired).sort((a, b) => drvOvr(a) - drvOvr(b));
+    let x = pool[Math.floor(pool.length * 0.3)];
+    if (!x) { x = mkFreeDriver(lvlOff() - 4); state.drivers.push(x); }
+    x.role = 'standin'; x.teamId = t.id; x.seat = hurt.seat;
+    x.subFee = round01(Math.max(drvSalary(x), Mx(0.4)) / RACES * 3);
+    if (t.id === state.teamId && notes) notes.push('🚑 ' + hurt.name + ' fällt aus und du hast keinen Ersatzfahrer – Notfahrer ' + x.name + ' springt ein (Wertung ' + ratingOf(x) + ', kostet ' + fmtMoney(x.subFee) + ' für dieses Rennen).');
+  });
+}
+// Testfahrer: der Ersatzfahrer probiert neue Bauteile aus – je stärker er ist, desto besser passen sie
+const testQ = d => d ? clamp((drvOvr(d) - lvlOff() - 68) / 20, 0, 1) : null;
+function testRange() {
+  const r = reserveOf(state.teamId), q = testQ(r);
+  return q == null ? { lo: 0.75, hi: 1.25, d: null } : { lo: 0.88 + 0.2 * q, hi: 1.25 + 0.03 * q, d: r, q };
 }
 const playerDrivers = () => state.weekend ? state.weekend.lineup.map(drv).filter(d => d.teamId === state.teamId) : lineup(state.teamId);
 const driverStandings = () => state.drivers.filter(d => (d.role === 'race' && d.teamId) || d.pts > 0).sort((a, b) => (b.pts - a.pts) || (b.wins - a.wins) || (b.pace - a.pace));
@@ -1287,6 +1312,7 @@ function fixDupNames() {
 function ensureMgmt() {
   if (!state) return;
   if (!state.hier) state.hier = { mode: 'equal', first: 0 };
+  if (!state.weekend) releaseStandIns();
   uniqueColors();
   fixDupNames();
   if (!state.league) state.league = { id: 'world', tier: 5 };
@@ -1683,12 +1709,12 @@ function advanceWeek(w) {
   const done = state.projects.filter(p => p.done <= w);
   state.projects = state.projects.filter(p => p.done > w);
   done.forEach(p => {
-    const t = playerTeam(), f = rand(0.75, 1.25), prev = t.car[p.area];
+    const tq = testRange(), t = playerTeam(), f = rand(tq.lo, tq.hi), prev = t.car[p.area];
     t.car[p.area] = Math.min(99, prev + p.gain * f);
     if (p.area === 'engine' && !isWorks(t)) t.car.engine = Math.max(prev, Math.min(t.car.engine, engCap(t)));
     const g = t.car[p.area] - prev;
     if (p.area === 'rel' && state.legacy && state.legacy.k === 'unrel') { state.legacy = null; pushNews('🔩 Grundproblem behoben: Die Zuverlässigkeit ist wieder im Griff!', p.done); }
-    pushNews('📦 ' + p.name + ' ist fertig: ' + AREAS[p.area][0] + ' +' + fmtNum(g, 1) + (f > 1.12 ? ' – besser als erwartet!' : f < 0.85 ? ' – leider unter den Erwartungen.' : ''));
+    pushNews('📦 ' + p.name + ' ist fertig: ' + AREAS[p.area][0] + ' +' + fmtNum(g, 1) + (f > 1.12 ? ' – besser als erwartet!' : f < 0.85 ? ' – leider unter den Erwartungen.' : '') + (tq.d ? ' (abgestimmt von Testfahrer ' + lastName(tq.d.name) + ')' : ''));
   });
 }
 function pushNews(txt, w) { state.news.unshift({ txt, s: state.season, w: w != null ? w : state.week }); state.news = state.news.slice(0, 8); }
@@ -1853,12 +1879,14 @@ function aiSetup(tr, wet, off, d, run) {
   const j = v => Math.random() < acc ? v : clamp(v + pick([-1, 1]), -1, 1);
   return { a: j(b.a), s: j(b.s) };
 }
-function qualiLap(id, run, tmin) {
+function qualiLap(id, run, tmin, gap) {
   const wk = state.weekend, tr = curTrack(), d = drv(id), su = wk.setup[id], wet = wk.initWet, off = lvlOff();
   const ty = wet >= 0.75 ? 'W' : wet >= 0.27 ? 'I' : 'S';
   const base = lapTimeRaw(tr, team(d.teamId), d, { tyre: ty, mode: 'push', wet }) + (70 - staffR(d.teamId, 'eng', engSlotOf(d)) + off * 0.6) * 0.008 + (wk.form[id] || 0) - (isHome(d, tr) ? HOME_BONUS : 0) - (traitOf(d) === 'quali' ? 0.12 : 0) - (isN1(d) ? N1_BONUS : 0) - Q_EVO * clamp((tmin == null ? 9 : tmin) * 60 / Q_SESSION, 0, 1);   // Strecke wird schneller
   const pens = setupPens(tr, su.a, su.s, wet, wk.setOff), S = trackSectors(tr);
-  const traffic = Math.random() < 0.07 ? randi(0, 2) : -1, sd = 0.025 + (100 - (d.cons - off)) * 0.0035;
+  // Verkehr nur, wenn kurz davor schon jemand auf seine schnelle Runde gegangen ist (Autos auf Auf- und Auslaufrunde lassen vorbei)
+  const pTr = gap != null && gap < 4 ? 0.05 + 0.6 * (1 - gap / 4) : 0.015;
+  const traffic = Math.random() < pTr ? randi(0, 2) : -1, sd = 0.025 + (100 - (d.cons - off)) * 0.0035;
   const sec = S.map((x, k) => base * x.w + pens[k] + randn() * sd + (k === traffic ? rand(0.3, 0.8) : 0));
   return { sec, lap: sec.reduce((a, b) => a + b, 0), a: su.a, s: su.s, traffic, run, t: tmin };
 }
@@ -1878,20 +1906,86 @@ function qInit() {
   return Q;
 }
 const qCar = id => qInit().cars[id];
+// Fahrverhalten: Boxengasse mit festem Tempolimit, danach weich beschleunigen bzw. abbremsen.
+// Strecke wird in „Renn-Sekunden“ gemessen (Zeitanteil × Grundrundenzeit), f = Tempo relativ zur Renngeschwindigkeit.
+const Q_PITV = 22, Q_TAU = 3, Q_GAP = 6, Q_WARM = 0.82, Q_COOL = 0.7;   // 80 km/h · Übergangszeit · Wunschabstand (s) · Tempo Aufwärm-/Auslaufrunde
+const qK = D => Q_TAU * (1 - Math.exp(-D / Q_TAU));
+const qX = (e, D, fa, fc, fb) => fc * e + (fa - fc) * Q_TAU * (1 - Math.exp(-e / Q_TAU)) + (fb - fc) * Q_TAU * (Math.exp(-(D - e) / Q_TAU) - Math.exp(-D / Q_TAU));
+const qFcFor = (S, D, fa, fb) => (S - (fa + fb) * qK(D)) / Math.max(1, D - 2 * qK(D));
+function qDurFor(S, fa, fc, fb) { let lo = 0.5, hi = 900; for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (qX(m, m, fa, fc, fb) < S) lo = m; else hi = m; } return hi; }
+const qPitF = (tr, geo, frac) => clamp(Q_PITV / (TRACK_L / tr.base * profAt(geo, frac)), 0.12, 1);
+const qBoxM = id => relPos(boxPos(drv(id).teamId));
+function qOutNom(id) {   // Dauer Garage → Beginn der schnellen Runde ohne Rücksicht auf andere
+  const tr = curTrack(), geo = trackGeo(tr), po = timeFrac(geo, PIT_OUT / TRACK_L);
+  return (PIT_OUT - qBoxM(id)) / Q_PITV + qDurFor((1 - po) * tr.base, qPitF(tr, geo, PIT_OUT / TRACK_L), Q_WARM, 1);
+}
+// Startzeiten der schnellen Runden der anderen (geplant oder schon unterwegs)
+function qFlyStarts(Q, skip) {
+  const out = [];
+  for (const id in Q.cars) { if (id === skip) continue; const o = Q.cars[id];
+    if (o.st === 'out' && o.D != null) out.push(o.t0 + o.lt + o.D); else if (o.st === 'fly') out.push(o.t0); }
+  return out.concat((Q.flyLog || []).filter(x => x.id !== skip).map(x => x.t));
+}
+// Aufwärmrunde planen: so schnell bzw. langsam fahren, dass vor der schnellen Runde Platz zum Vordermann ist
+function qPlanOut(id, c, Q) {
+  const tr = curTrack(), geo = trackGeo(tr), po = timeFrac(geo, PIT_OUT / TRACK_L), S = (1 - po) * tr.base, fa = qPitF(tr, geo, PIT_OUT / TRACK_L);
+  c.lt = (PIT_OUT - qBoxM(id)) / Q_PITV; c.fa = fa; c.S = S; c.tf0 = po;
+  const ts0 = Q.t + c.lt + qDurFor(S, fa, Q_WARM, 1), F = qFlyStarts(Q, id);
+  let best = null;
+  for (let dt = -5; dt <= 45; dt += 0.5) {
+    const ts = ts0 + dt; if (ts0 <= Q_SESSION && ts > Q_SESSION) break;
+    const m = F.reduce((a, f) => Math.min(a, Math.abs(ts - f)), 99);
+    if (!best || m > best.m + 0.5) best = { ts, m };
+    if (m >= Q_GAP) { best = { ts, m }; break; }
+  }
+  c.D = best ? best.ts - Q.t - c.lt : ts0 - Q.t - c.lt;
+  c.fc = qFcFor(S, c.D, fa, 1);
+  if (c.fc < 0.45 || c.fc > 0.95) { c.fc = clamp(c.fc, 0.45, 0.95); c.D = qDurFor(S, fa, c.fc, 1); }
+}
+// Auslaufrunde planen: von Zeitanteil „from“ bis zur Boxeneinfahrt, dann durch die Gasse (ab Meter laneFrom) zur Garage
+function qPlanIn(id, c, from, fa, laneFrom) {
+  const tr = curTrack(), geo = trackGeo(tr), pe = timeFrac(geo, 1 - PIT_IN / TRACK_L);
+  if (from != null) {
+    if (from > pe) from -= 1;
+    const fb = qPitF(tr, geo, 1 - PIT_IN / TRACK_L), S = (pe - from) * tr.base;
+    c.inFrom = from; c.ifa = fa; c.ifc = Q_COOL; c.ifb = fb; c.inDur = S > 0.5 ? qDurFor(S, fa, Q_COOL, fb) : 0;
+  } else { c.inFrom = pe; c.inDur = 0; }
+  c.laneFrom = laneFrom != null ? laneFrom : -PIT_IN;
+  c.il = Math.abs(qBoxM(id) - c.laneFrom) / Q_PITV;
+}
+// alte Spielstände (mitten im Qualifying gespeichert) bekommen die neuen Werte nachgerüstet
+function qFix(id, c) {
+  if (c.st === 'out' && c.lt == null) { const tr = curTrack(), geo = trackGeo(tr), po = timeFrac(geo, PIT_OUT / TRACK_L); c.lt = Q_LANE; c.D = Q_OUTS - Q_LANE; c.S = (1 - po) * tr.base; c.tf0 = po; c.fa = c.fc = c.S / c.D; }
+  if (c.st === 'in' && c.il == null) { const tr = curTrack(), geo = trackGeo(tr), pe = timeFrac(geo, 1 - PIT_IN / TRACK_L), from = c.inFrom != null ? c.inFrom : 0, D = c.inDur != null ? c.inDur : Q_INS - Q_LANE;
+    c.inFrom = from; c.inDur = D; c.ifa = c.ifb = c.ifc = D > 0 ? (pe - from) * tr.base / D : 1; c.laneFrom = -PIT_IN; c.il = Q_LANE; }
+  return c;
+}
+// Zeitanteil der Runde, an dem das Auto gerade auf der Strecke ist (null = Boxengasse/Garage)
+function qTf(c, t) {
+  const B = curTrack().base;
+  if (c.st === 'out') { const e = t - c.t0 - c.lt; return e < 0 ? null : c.tf0 + qX(Math.min(e, c.D), c.D, c.fa, c.fc, 1) / B; }
+  if (c.st === 'in') { const e = t - c.t0; return e >= c.inDur ? null : c.inFrom + qX(Math.max(0, e), c.inDur, c.ifa, c.ifc, c.ifb) / B; }
+  if (c.st === 'fly') {
+    const r = c.run, tl = clamp((t - c.t0) / r.lap, 0, 0.999), c1 = r.sec[0] / r.lap, c2 = (r.sec[0] + r.sec[1]) / r.lap, geo = trackGeo(curTrack());
+    const k = tl < c1 ? 0 : tl < c2 ? 1 : 2, s0 = [0, c1, c2][k], s1 = [c1, c2, 1][k], u = (tl - s0) / (s1 - s0);
+    const g0 = timeFrac(geo, k / 3), g1 = k === 2 ? 1 : timeFrac(geo, (k + 1) / 3);
+    return g0 + (g1 - g0) * u;
+  }
+  return null;
+}
 const qChangeN = id => { const c = qCar(id), su = state.weekend.setup[id]; return (c.fit.a !== su.a ? 1 : 0) + (c.fit.s !== su.s ? 1 : 0); };
-const qCanGo = id => { const Q = qInit(), c = Q.cars[id]; return !Q.done && c.st === 'box' && Q.t + Q_OUTS <= Q_SESSION; };
-// Dauer der Fahrt zur Boxeneinfahrt (normal eine ganze langsame Runde, nach einem Abbruch nur der Rest)
-const qInDur = c => (c.inDur != null ? c.inDur : Q_INS - Q_LANE);
+const qCanGo = id => { const Q = qInit(), c = Q.cars[id]; return !Q.done && c.st === 'box' && Q.t + qOutNom(id) <= Q_SESSION; };
 // Runde abbrechen: von der aktuellen Position direkt zur Boxeneinfahrt und in die Garage – die Runde zählt nicht
 function qAbort(id) {
   const Q = qInit(), c = Q.cars[id]; if (Q.done || (c.st !== 'out' && c.st !== 'fly')) return false;
-  const geo = trackGeo(curTrack()), e = Q.t - c.t0, pe = timeFrac(geo, 1 - PIT_IN / TRACK_L);
-  if (c.st === 'out' && e < Q_LANE) { c.st = 'in'; c.inFrom = pe; c.inDur = 0; c.t0 = Q.t - Q_LANE * (1 - e / Q_LANE); c.aborted = true; c.run = null; return true; }   // noch in der Gasse: direkt zurück
-  let tf;
-  if (c.st === 'out') { const po = timeFrac(geo, PIT_OUT / TRACK_L); tf = po + (1 - po) * clamp((e - Q_LANE) / (Q_OUTS - Q_LANE), 0, 0.999); }
-  else tf = timeFrac(geo, qCarFrac(geo, c, Q.t));
-  tf = mod(tf, 1); if (tf > pe) tf -= 1;   // schon an der Boxeneinfahrt vorbei: noch eine Runde bis dorthin
-  c.st = 'in'; c.inFrom = tf; c.inDur = Math.max(4, (pe - tf) / pe * (Q_INS - Q_LANE)); c.t0 = Q.t; c.run = null; c.aborted = true;
+  qFix(id, c);
+  const e = Q.t - c.t0;
+  if (c.st === 'out' && e < c.lt) {   // noch in der Gasse: direkt zurück in die Garage
+    const bm = qBoxM(id), m = bm + (PIT_OUT - bm) * e / c.lt;
+    c.st = 'in'; qPlanIn(id, c, null, 1, m); c.t0 = Q.t; c.aborted = true; c.run = null; return true;
+  }
+  const tf = mod(qTf(c, Q.t), 1), fa = c.st === 'fly' ? 1 : Q_WARM;
+  c.st = 'in'; qPlanIn(id, c, tf, fa); c.t0 = Q.t; c.run = null; c.aborted = true;   // schon an der Boxeneinfahrt vorbei: noch eine Runde bis dorthin
   return true;
 }
 function qGo(id) {
@@ -1899,7 +1993,7 @@ function qGo(id) {
   if (!qCanGo(id)) return false;
   const d = drv(id);
   if (d.teamId !== state.teamId) { state.weekend.setup[id] = aiSetup(curTrack(), state.weekend.initWet, state.weekend.setOff, d, Q.runs[id].length); c.fit = Object.assign({}, state.weekend.setup[id]); }
-  c.st = 'out'; c.t0 = Q.t; c.run = null;
+  c.st = 'out'; c.t0 = Q.t; c.run = null; qPlanOut(id, c, Q);
   return true;
 }
 // Setup ändern geht nur in der Box – der Umbau dauert, die Uhr läuft weiter
@@ -1916,15 +2010,18 @@ function qTick(dt) {
   while (Q.t < tEnd - 1e-9) {
     Q.t = Math.min(tEnd, Q.t + 1);
     for (const id of wk.lineup) {
-      const c = Q.cars[id];
+      const c = qFix(id, Q.cars[id]);
       if (c.st === 'chg' && Q.t >= c.until) { c.fit = Object.assign({}, wk.setup[id]); c.st = 'box'; c.until = null; }
       else if (c.st === 'box' && Q.plan[id] && Q.plan[id].length && Q.t >= Q.plan[id][0]) { Q.plan[id].shift(); qGo(id); }
-      else if (c.st === 'out' && Q.t >= c.t0 + Q_OUTS) {
-        const ts = c.t0 + Q_OUTS;
-        if (ts <= Q_SESSION) { c.run = qualiLap(id, Q.runs[id].length, ts / 60); c.st = 'fly'; c.t0 = ts; }
-        else { c.st = 'in'; c.t0 = ts; }
-      } else if (c.st === 'fly' && Q.t >= c.t0 + c.run.lap) { Q.runs[id].push(c.run); c.last = c.run; c.t0 += c.run.lap; c.run = null; c.st = 'in'; }
-      else if (c.st === 'in' && Q.t >= c.t0 + qInDur(c) + Q_LANE) { c.st = 'box'; c.t0 += qInDur(c) + Q_LANE; c.inFrom = null; c.inDur = null; c.aborted = false; }
+      else if (c.st === 'out' && Q.t >= c.t0 + c.lt + c.D) {
+        const ts = c.t0 + c.lt + c.D;
+        if (ts <= Q_SESSION) {
+          const F = qFlyStarts(Q, id).filter(f => f <= ts + 1e-6), gap = F.length ? ts - Math.max(...F) : 99;
+          c.run = qualiLap(id, Q.runs[id].length, ts / 60, gap); c.run.gap = gap; c.st = 'fly'; c.t0 = ts;
+          Q.flyLog = (Q.flyLog || []).filter(x => x.t > ts - 30); Q.flyLog.push({ id, t: ts });
+        } else { c.st = 'in'; c.t0 = ts; qPlanIn(id, c, 0, 1); }
+      } else if (c.st === 'fly' && Q.t >= c.t0 + c.run.lap) { Q.runs[id].push(c.run); c.last = c.run; c.t0 += c.run.lap; c.run = null; c.st = 'in'; qPlanIn(id, c, 0, 1); }
+      else if (c.st === 'in' && Q.t >= c.t0 + c.inDur + c.il) { c.st = 'box'; c.t0 += c.inDur + c.il; c.inFrom = null; c.inDur = null; c.il = null; c.aborted = false; }
     }
     if (Q.t >= Q_SESSION && wk.lineup.every(id => Q.cars[id].st === 'box' || Q.cars[id].st === 'chg')) { qFinalize(); return; }
   }
@@ -1958,19 +2055,6 @@ function invTime(geo, tf) {   // Zeitanteil → Streckenanteil
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= tf) lo = m; else hi = m; }
   return (lo + (tf - T[lo]) / Math.max(1e-9, T[lo + 1] - T[lo])) / n;
 }
-// Position eines Autos auf der Strecke (Anteil der Runde) – null = in der Box
-function qCarFrac(geo, c, t) {
-  const e = t - c.t0;
-  if (c.st === 'out') { const po = timeFrac(geo, PIT_OUT / TRACK_L); return invTime(geo, po + (1 - po) * clamp(e / Q_OUTS, 0, 0.999)); }
-  if (c.st === 'fly') {
-    const r = c.run, tl = clamp(e / r.lap, 0, 0.999), c1 = r.sec[0] / r.lap, c2 = (r.sec[0] + r.sec[1]) / r.lap;
-    const k = tl < c1 ? 0 : tl < c2 ? 1 : 2, s0 = [0, c1, c2][k], s1 = [c1, c2, 1][k], u = (tl - s0) / (s1 - s0);
-    const g0 = timeFrac(geo, k / 3), g1 = k === 2 ? 1 : timeFrac(geo, (k + 1) / 3);
-    return invTime(geo, g0 + (g1 - g0) * u);
-  }
-  if (c.st === 'in') return invTime(geo, clamp(e / Q_INS, 0, 0.999));
-  return null;
-}
 // Bildschirmposition eines Autos – inklusive Weg durch die Boxengasse zur eigenen Garage (null = steht in der Box)
 const Q_LANE = 14;   // Sekunden in der Boxengasse (Tempolimit)
 function qLanePt(m) {   // m = Meter relativ zur Ziellinie (negativ = davor)
@@ -1981,20 +2065,27 @@ function qLanePt(m) {   // m = Meter relativ zur Ziellinie (negativ = davor)
 const lerp2 = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
 function qCarPos(id, c, t) {
   const { geo, fit } = qView, e = t - c.t0, d = drv(id), slot = Math.max(0, lineup(d.teamId).findIndex(x => x.id === id));
-  const bm = relPos(boxPos(d.teamId)), box = qBoxPoint(d.teamId, slot), trackPt = tf => fit.map(geoPoint(geo, invTime(geo, tf)));
-  if (c.st === 'out') {
-    if (e < Q_LANE) { const u = e / Q_LANE, lane = qLanePt(bm + (PIT_OUT - bm) * u); return u < 0.12 ? lerp2(box, lane, u / 0.12) : lane; }
-    const po = timeFrac(geo, PIT_OUT / TRACK_L);
-    return trackPt(po + (1 - po) * clamp((e - Q_LANE) / (Q_OUTS - Q_LANE), 0, 0.999));
+  const bm = relPos(boxPos(d.teamId)), box = qBoxPoint(d.teamId, slot);
+  if (c.st !== 'out' && c.st !== 'in' && c.st !== 'fly') return null;
+  qFix(id, c);
+  const tf = qTf(c, t);
+  if (tf == null) {   // Boxengasse: konstant 80 km/h, aus der Garage heraus bzw. hinein eine Sekunde einlenken
+    if (c.st === 'out') { const lane = qLanePt(bm + (PIT_OUT - bm) * clamp(e / c.lt, 0, 1)); return e < 1 ? lerp2(box, lane, e) : lane; }
+    const le = e - c.inDur, lane = qLanePt(c.laneFrom + (bm - c.laneFrom) * clamp(le / Math.max(0.1, c.il), 0, 1)), r = c.il - le;
+    return r < 1 ? lerp2(box, lane, clamp(r, 0, 1)) : lane;
   }
-  if (c.st === 'fly') return fit.map(geoPoint(geo, qCarFrac(geo, c, t)));
-  if (c.st === 'in') {
-    const pe = timeFrac(geo, 1 - PIT_IN / TRACK_L), tt = qInDur(c), from = c.inFrom != null ? c.inFrom : 0;
-    if (e < tt) return trackPt(from + (pe - from) * clamp(e / tt, 0, 1));
-    const u = clamp((e - tt) / Q_LANE, 0, 1), lane = qLanePt(-PIT_IN + (bm + PIT_IN) * u);
-    return u > 0.88 ? lerp2(lane, box, (u - 0.88) / 0.12) : lane;
+  const f = invTime(geo, tf), N = geo.pts.length, p = fit.map(geoPoint(geo, f));
+  if (c.st === 'fly') return p;
+  // langsame Autos machen Platz, wenn eins auf schneller Runde von hinten kommt
+  let w = 0;
+  for (const oid in state.weekend.quali.cars) {
+    const o = state.weekend.quali.cars[oid]; if (o.st !== 'fly') continue;
+    const dd = mod(tf - qTf(o, t) + 0.5, 1) - 0.5;   // > 0: der Schnelle ist hinter uns
+    if (dd > -0.006 && dd < 0.025) w = Math.max(w, dd > 0 ? clamp((0.025 - dd) / 0.01, 0, 1) : clamp((dd + 0.006) / 0.004, 0, 1));
   }
-  return null;
+  if (!w) return p;
+  const n = innerNormal(geo, fit, Math.floor(f * N) % N), o = -5 * w * w * (3 - 2 * w);
+  return [p[0] + n[0] * o, p[1] + n[1] * o];
 }
 // wie viele Sektoren der laufenden schnellen Runde schon fertig sind
 function qRevealed(id) {
@@ -2216,11 +2307,11 @@ function drawQuali() {
 function qStatusText(id) {
   const Q = state.weekend.quali, c = Q.cars[id], e = Q.t - c.t0;
   if (c.st === 'chg') return '🔧 Umbau läuft · noch ' + fmtSec(c.until - Q.t);
-  if (c.st === 'out') return '🔄 Aufwärmrunde · noch ' + fmtSec(Q_OUTS - e);
+  if (c.st === 'out') { qFix(id, c); return (Q.t - c.t0 < c.lt ? '🚧 Boxengasse · 80 km/h' : '🔄 Aufwärmrunde' + (c.fc < Q_WARM - 0.04 ? ' · lässt Platz nach vorn' : '')) + ' · noch ' + fmtSec(c.lt + c.D - e); }
   if (c.st === 'fly') return '⏱️ Schnelle Runde · ' + fmtLap(e).replace(/^0:/, '');
-  if (c.st === 'in') return (c.aborted ? '↩️ Abgebrochen – zurück zur Box · noch ' : '↩️ Zurück zur Box · noch ') + fmtSec(qInDur(c) + Q_LANE - e);
+  if (c.st === 'in') { qFix(id, c); return (c.aborted ? '↩️ Abgebrochen – zurück zur Box · noch ' : '↩️ Auslaufrunde – zurück zur Box · noch ') + fmtSec(c.inDur + c.il - e); }
   if (Q.done) return '🏁 Fertig';
-  if (Q.t + Q_OUTS > Q_SESSION) return '🅿️ In der Box – keine Zeit mehr für eine Runde';
+  if (Q.t + qOutNom(id) > Q_SESSION) return '🅿️ In der Box – keine Zeit mehr für eine Runde';
   return '🅿️ In der Box – bereit';
 }
 // Setup fürs Rennen: vorausgewählt ist das Setup der besten Quali-Runde – vor dem Start änderbar
@@ -2824,8 +2915,8 @@ function randomEvent(notes) {
     [12, () => nxt && !last && !nxt.cancel, () => {
       const why = pick(['Unwetterwarnung – Sturm und Überschwemmungen', 'ein Erdbeben in der Region', 'Waldbrände in der Nähe der Strecke', 'eine Hitzewelle mit Stromausfällen', 'Streit um die Streckenlizenz']);
       nxt.cancel = why; return '⛈️ Das nächste Rennen in ' + TRACKS[nxt.track].name + ' wird abgesagt: ' + why + '.'; }],
-    [10, () => myRace.length > 0 && reserveOf(state.teamId), () => { const d = pick(myRace); d.injured = 1; return '🤒 ' + d.name + ' ist krank und fällt fürs nächste Rennen aus – der Ersatz springt ein.'; }],
-    [4, () => myRace.length > 0 && reserveOf(state.teamId), () => { const d = pick(myRace); d.injured = 2; return '🚑 ' + d.name + ' hat sich beim Training verletzt und fehlt zwei Rennen.'; }],
+    [10, () => myRace.length > 0, () => { const d = pick(myRace); d.injured = 1; return '🤒 ' + d.name + ' ist krank und fällt fürs nächste Rennen aus – ' + (hasSub(state.teamId) ? 'der Ersatz springt ein.' : 'ohne Ersatzfahrer muss ein teurer Notfahrer ran.'); }],
+    [4, () => myRace.length > 0, () => { const d = pick(myRace); d.injured = 2; return '🚑 ' + d.name + ' hat sich beim Training verletzt und fehlt zwei Rennen' + (hasSub(state.teamId) ? '.' : ' – ohne Ersatzfahrer muss ein teurer Notfahrer ran.'); }],
     [8, () => state.sponsors.length > 1, () => { const sp = pick(state.sponsors); state.sponsors = state.sponsors.filter(x => x !== sp); refreshSpOffers(); return '📉 Sponsor ' + sp.name + ' ist pleite – die Zahlungen fallen weg. Such dir im Büro Ersatz.'; }],
     [12, () => true, () => {
       if (state.projects.length) { const pr = pick(state.projects), w = randi(2, 3); pr.done += w; return '🔥 Brand in der Fabrik! ' + pr.name + ' verzögert sich um ' + w + ' Wochen.'; }
@@ -2868,6 +2959,7 @@ function finishRace() {
   if (juniors().length) lines.push(['Jugendakademie', -round01(juniors().length * Mx(0.1) * RF)]);
   if (crashes) lines.push(['Unfallreparaturen', -crashes * Mx(0.5)]);
   if (dmgCost) lines.push(['Ersatzteile', -dmgCost * Mx(0.15)]);
+  R.cars.filter(c => c.isP && c.d.role === 'standin').forEach(c => lines.push(['Notfahrer ' + lastName(c.d.name), -(c.d.subFee || 0)]));
   const net = lines.reduce((s, l) => s + l[1], 0);
   state.money += net;
 
@@ -2882,9 +2974,10 @@ function finishRace() {
   R.cars.forEach(c => {
     if (c.injury > 0) {
       c.d.injured = c.injury;
-      if (c.team.id === pT.id) notes.push('🚑 ' + c.d.name + ' hat sich verletzt und fällt ' + (c.injury === 1 ? 'ein Rennen' : c.injury + ' Rennen') + ' aus. Der Ersatzfahrer springt ein.');
+      if (c.team.id === pT.id) notes.push('🚑 ' + c.d.name + ' hat sich verletzt und fällt ' + (c.injury === 1 ? 'ein Rennen' : c.injury + ' Rennen') + ' aus. ' + (hasSub(pT.id) ? 'Der Ersatzfahrer springt ein.' : 'Du hast keinen Ersatzfahrer – es muss ein teurer Notfahrer einspringen.'));
     }
     if (c.isP && c.d.role === 'reserve') notes.push('🎓 Ersatzfahrer ' + c.d.name + ' hat wertvolle Rennerfahrung gesammelt.');
+    if (c.d.role === 'standin') { c.d.role = 'free'; c.d.teamId = null; c.d.seat = undefined; c.d.subFee = 0; }   // Notfahrer geht wieder
   });
 
   academyTick();
@@ -3630,12 +3723,12 @@ const R_SCREENS = {
         ${pds.filter(d => traitOf(d) === 'rain' && wk.plan.length).map(d => `<p class="small pos">🌧️ ${esc(d.name)} ist ${fm(d, 'Regenspezialist', 'Regenspezialistin')} – Regen kommt gelegen!</p>`).join('')}
         <p class="small muted">Regen kommt nach und nach: erst nieselt es, dann wird die Strecke immer nasser. Wann du auf Intermediates wechselst, ist dein Risiko. Bei Regen brauchen die Autos mehr Abtrieb und ein weicheres Fahrwerk.</p>
       </section>
-      <section class="card">
+      ${!state.history.length && state.round === 0 ? `<section class="card">
         <div class="cap">Setup kurz erklärt</div>
         <p class="small"><b>🪽 Abtrieb</b> – <b>Kurven</b>: viel Flügel, schnell in Kurven, langsamer auf Geraden. <b>Geraden</b>: wenig Flügel, hoher Topspeed, weniger Grip in Kurven.</p>
         <p class="small"><b>🔩 Fahrwerk</b> – wie straff das Auto federt. <b>Weich</b>: schluckt Randsteine und Bodenwellen, gut in langsamen, engen Ecken und bei Regen. <b>Hart</b>: das Auto wankt kaum, gut in schnellen Kurven, aber unruhig über Randsteine. <b>Neutral</b> liegt dazwischen.</p>
         <p class="small muted">Welches Setup am besten passt, zeigen die Sektorzeiten im Qualifying. Die Sektor-Beschreibung oben (z. B. „langsame Ecken“) ist ein guter Hinweis.</p>
-      </section>
+      </section>` : ''}
       ${trackFitCard(tr)}
       <button class="btn primary big wide" data-act="wkstep" data-v="quali">Weiter zum Qualifying ›</button>`;
     } else if (ui.wkStep === 'quali') {
@@ -3945,8 +4038,8 @@ const HQ_TABS = {
     const rk = roundKey(), pid = state.teamId, seats = raceSeats(pid), res = reserveOf(pid);
     const seatCard = s => { const d = seats.find(x => x.seat === s); const title = '🏎️ Stammfahrer · Cockpit ' + (s + 1); return d ? personCard(d, title, drvStats(d, rk, true) + sellBtn(d)) : emptyCard(title, 'drivers'); };
     const resCard = res
-      ? personCard(res, '🧑‍🚀 Ersatz- & Testfahrer', drvStats(res, rk, true) + `<div class="swaps">${seats.map(x => `<button class="btn sm" data-act="promote" data-id="${res.id}" data-out="${x.id}">⬆️ Ins Cockpit statt ${esc(lastName(x.name))}</button>`).join('')}</div>` + sellBtn(res))
-      : emptyCard('🧑‍🚀 Ersatzfahrer', 'drivers');
+      ? personCard(res, '🧑‍🚀 Ersatz- & Testfahrer', drvStats(res, rk, true) + `<div class="eff">🔧 Stimmt neue Bauteile ab: ${(() => { const tq = testRange(); return (tq.lo >= 1 ? '+' : '') + Math.round((tq.lo - 1) * 100) + ' bis +' + Math.round((tq.hi - 1) * 100) + ' % Upgrade-Wirkung'; })()} · springt bei Ausfällen ein</div><div class="swaps">${seats.map(x => `<button class="btn sm" data-act="promote" data-id="${res.id}" data-out="${x.id}">⬆️ Ins Cockpit statt ${esc(lastName(x.name))}</button>`).join('')}</div>` + sellBtn(res))
+      : emptyCard('🧑‍🚀 Ersatz- & Testfahrer', 'drivers') + '<p class="muted small" style="margin:-4px 4px 10px">Ohne Testfahrer passen neue Bauteile schlechter (±25 %), und fällt ein Stammfahrer aus, muss ein teurer Notfahrer ran.</p>';
     const eng = s => { const x = staffOf(pid, 'eng', s), dn = seats.find(d => d.seat === s); const title = '🎧 Renningenieur · ' + (dn ? esc(lastName(dn.name)) : 'Cockpit ' + (s + 1)); return x ? personCard(x, title, `<div class="eff">${staffEffect(x)}</div>${staffDev(x)}`) : emptyCard(title, 'eng'); };
     const st = role => { const x = staffOf(pid, role), title = STAFF_ROLES[role].icon + ' ' + STAFF_ROLES[role].name; return x ? personCard(x, title, `<div class="eff">${staffEffect(x)}</div>${staffDev(x)}`) : emptyCard(title, 'staff'); };
     return `<section class="card"><div class="cap">Gehälter</div><div class="fin"><span>Gesamt pro Saison</span><b>${fmtMoney(payroll())}</b></div><div class="fin"><span>Pro Rennen</span><b>${fmtMoney(payroll() / RACES)}</b></div></section>
@@ -4039,7 +4132,7 @@ const HQ_TABS = {
               ${running ? '<span class="tag pit">in Arbeit</span>' : `<div class="pb"><button class="btn sm" data-act="build" data-a="${area}" data-p="${part[0]}" ${busy || capped || state.money < sp.cost ? 'disabled' : ''}>Bauen</button><button class="btn sm" data-act="build" data-a="${area}" data-p="${part[0]}" data-x="1" ${busy || capped || state.money < ex.cost ? 'disabled' : ''}>⚡ ${ex.weeks} Wo. · ${fmtNum(ex.cost / M, 1)}</button></div>`}</div>`;
           }).join('')}</section>`;
       }).join('')}
-      <section class="card"><p class="muted small">Bauteile werden in der Fabrik gefertigt und sind erst nach Ablauf der Bauzeit am Auto. Der tatsächliche Gewinn kann um ±25 % vom Plan abweichen. Express-Fertigung kostet 50 % mehr. Die Konkurrenz entwickelt ebenfalls weiter!</p></section>`;
+      <section class="card"><p class="muted small">Bauteile werden in der Fabrik gefertigt und sind erst nach Ablauf der Bauzeit am Auto. ${(() => { const tq = testRange(); return tq.d ? `🧑‍🚀 Testfahrer <b>${esc(tq.d.name)}</b> (Wertung ${ratingOf(tq.d)}) stimmt neue Teile ab: Ergebnis <b>${Math.round((tq.lo - 1) * 100) >= 0 ? '+' : ''}${Math.round((tq.lo - 1) * 100)} bis +${Math.round((tq.hi - 1) * 100)} %</b> zum Plan. Je stärker der Testfahrer, desto besser passen die Teile.` : '⚠️ Kein Testfahrer: Der tatsächliche Gewinn kann um ±25 % vom Plan abweichen. Ein Ersatzfahrer stimmt neue Teile ab – sie passen dann besser.'; })()} Express-Fertigung kostet 50 % mehr. Die Konkurrenz entwickelt ebenfalls weiter!</p></section>`;
   },
 
   office() { return leagueInfoCard() + boardCard(false) + investorCard() + legacyCard() + financeCard() + sponsorCard() + repCard(); },
@@ -4386,6 +4479,7 @@ function startWeekend() {
     advanceWeek(CAL_WEEKS[state.round]);
     const notes = [];
     state.teams.forEach(t => fillVacancies(t.id, t.id === state.teamId ? notes : null));
+    pickStandIns(notes);
     notes.forEach(pushNews);
     const plan = makeWeather(tr);
     const r0 = rainAt(plan, 0);
