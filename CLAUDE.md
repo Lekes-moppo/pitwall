@@ -23,7 +23,8 @@ Eigenständiger, deutschsprachiger Rennstall-Manager als installierbare Web-App.
 - Kamera: nur Gesten (`attachCamGestures`), Werte in `ui.camFree`.
 - Ligen: Stufe 1–5, Leistungs-Verschiebung `lvlOff()`, Geld-Faktor `eco()`.
 - Saisonablauf: jede Saison (auch die erste) beginnt mit `PRE_WEEKS` Wochen Vorbereitung (`state.week` −4 … 0, `inPre()`), Wochenschritt `ACT.preweek` → `advanceWeek` → `preWeek` (Bewerbungen, Wechsel unzufriedener Ersatzfahrer). Rennen in `CAL_WEEKS`. Transferfenster: in der Vorbereitung viele Wechsel, in der Saison wenige.
-- Autoentwicklung: Spieler-Upgrades mit Aufholbonus `catchUp(area)`, KI-Entwicklung in `finishRace` (flacht oben ab), 15 % Angleichung an die Liga in `newSeason`.
+- Autoentwicklung: Spieler-Upgrades mit Aufholbonus `catchUp(area)` und Testfahrer-Passung `testRange()`, KI-Entwicklung in `finishRace` (× `AI_DEV`, flacht oben ab), 15 % Angleichung an die Liga in `newSeason`. Reglement-Änderungen alle 3–5 Saisons mit Forschung vorab: `state.reg` (`my` = eigene Forschung, `ai` = KI-Ziele), `regForecast()`, `applyReg()`, `regCard()`. Einmalige Neuordnung alter Stände: `carsInflated()` → `state.carReset` → `carReset()` in `newSeason`.
+- Fahrermarkt: KI setzt immer die Besseren ins Cockpit (`aiSeatOrder`), Topteams holen in der Vorbereitung Stärkere (`preWeek`), Vorverträge ablösefrei zur neuen Saison (`canPre`, `d.pre`, `applyPre`), Notfahrer bei Ausfall ohne Ersatz (`pickStandIns`).
 
 ## Tests
 Echte Spiel-Tests laufen im unsichtbaren Edge-Browser (PowerShell):

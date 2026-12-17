@@ -1,6 +1,6 @@
 // Service Worker: macht Pitwall offline spielbar.
 // Bei Updates die Versionsnummer erhöhen (und VERSION in game.js).
-const CACHE = 'pitwall-v66';
+const CACHE = 'pitwall-v68';
 const ASSETS = [
   './',
   './index.html',

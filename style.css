@@ -480,3 +480,10 @@ span.up { color: #81c784; font-size: 11px; padding: 0; border: 0; }
 .pod.p1 .step { height: 64px; } .pod.p2 .step { height: 46px; } .pod.p3 .step { height: 34px; }
 .pod.me b { color: #ffd54f; }
 .card.pre { border: 1px solid rgba(255,213,79,.35); }
+.approw { display: flex; gap: 6px; align-items: stretch; }
+.approw .mrow { flex: 1; min-width: 0; }
+.approw .rej { position: static; width: auto; height: auto; flex: 0 0 38px; border-radius: 12px; background: var(--card2); border: 1px solid var(--line); color: var(--mut); font-size: 16px; }
+.regfc { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; font-size: 12.5px; }
+.regfc span { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--mut); }
+.regfc span b { width: 16px; text-align: right; color: var(--txt, #fff); }
+.regfc span.me { color: #ffd54f; font-weight: 700; }

@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 66;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 68;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -901,6 +901,16 @@ function lineup(teamId) {
     return d;
   });
 }
+// KI-Teams setzen immer die besten Fahrer ins Auto: ist der Ersatz klar besser, tauschen sie
+function aiSeatOrder(teamId) {
+  if (teamId === state.teamId) return;
+  const res = reserveOf(teamId); if (!res || res.loan || res.injured) return;
+  const w = raceSeats(teamId).filter(x => !x.loan && !x.injured).sort((a, b) => drvOvr(a) - drvOvr(b))[0];
+  if (!w || drvOvr(res) <= drvOvr(w) + 1) return;
+  res.role = 'race'; res.seat = w.seat; w.role = 'reserve'; w.seat = undefined;
+  res.mood = Math.min(100, moodOf(res) + 15); w.mood = Math.max(0, moodOf(w) - 15);
+}
+const aiSeatAll = () => aiTeams().forEach(t => aiSeatOrder(t.id));
 // Notfahrer: springt ein, wenn ein Stammfahrer ausfällt und kein (gesunder) Ersatzfahrer da ist – schwach und teuer, nur für ein Rennen
 const hasSub = teamId => { const r = reserveOf(teamId); return !!(r && !r.injured); };
 function releaseStandIns() {
@@ -951,6 +961,7 @@ function newGame(teamId, lgId) {
   for (let i = 0; i < 3; i++) state.scouting.reports.push(mkProspect('eu', staffR(teamId, 'scout')));
   uniqueColors();   // jede Teamfarbe nur einmal in der Liga
   state.week = -PRE_WEEKS; state.preMoves = 0;   // auch die erste Saison beginnt mit der Vorbereitung
+  state.reg = regNew(randi(3, 4), 1);   // erstes neues Reglement nach 2–3 Saisons – Forschung ab sofort möglich
   save();
 }
 
@@ -1008,10 +1019,10 @@ function prefDelta(x, years) {
 }
 // Personen in einem anderen Team: gute Stimmung → wollen bleiben (ab „Euphorisch“ gar nicht), schlechte → leichter zu holen
 const wantsToStay = x => !!(x && x.teamId && x.teamId !== state.teamId && !x.ext && moodOf(x) >= 80);
-function chanceOf(x, ratio, years, renew) {
+function chanceOf(x, ratio, years, renew, later) {
   let p = 0.55 + (ratio - 1) * 2.2;
   if (renew) p += 0.2;
-  else if (x.teamId && x.teamId !== state.teamId) { const m = moodOf(x); p += m >= 60 ? -(m - 60) * 0.012 : (60 - m) * 0.008; if (!isStaff(x) && !x.ext && !inPre() && !isApp(x)) p -= 0.3; }
+  else if (x.teamId && x.teamId !== state.teamId) { const m = moodOf(x); p += m >= 60 ? -(m - 60) * 0.012 : (60 - m) * 0.008; if (!isStaff(x) && !x.ext && !inPre() && !isApp(x) && !later) p -= 0.3; }
   if (!renew && isApp(x)) p += 0.25;
   else if (x.teamId) p -= Math.max(0, attractiveness(x.teamId) - attractiveness(state.teamId)) * 0.02;
   p += prefDelta(x, years);
@@ -1094,7 +1105,7 @@ function ensureExtMarket() {
     const age = young ? randi(19, 24) : randi(25, 33), pace = Math.round(clamp(80 + off + randn() * 3.5 + (young ? -2 : 1), 40, 97));
     const d = mkDriver([n.name, n.nat, null, pace, Math.round(clamp(79 + off + randn() * 4, 40, 97)), Math.round(clamp(79 + off + randn() * 4, 40, 97)), age, young ? Math.min(97, pace + randi(3, 12)) : pace], uid('x'), 'ext');
     const up = t > tier, down = t < tier;
-    d.ext = { lg: lg.name, tier: t, team: pick(lg.teams), color: pick(PALETTE), mult: up ? 1.35 : down ? 0.95 : 1.1 };
+    d.ext = { lg: lg.name, tier: t, team: pick(lg.teams || TEAM_DATA.map(t => t.name)), color: pick(PALETTE), mult: up ? 1.35 : down ? 0.95 : 1.1 };
     d.salary = drvSalary(d); d.contract = state.season + randi(0, 2);
     d.ext.fee = round01(Math.max(valueOf(d), fairSalary(d) * 1.4) * (up ? 1.4 : down ? 0.8 : 1.1));
     state.drivers.push(d);
@@ -1104,7 +1115,7 @@ function ensureExtMarket() {
 function mkExtOffer(d) {
   const t = Math.min(5, curTier() + 1), ids = otherLeagues(t); if (!ids.length) return null;
   const lg = LEAGUES[pick(ids)];
-  const o = { id: uid('o'), pid: d.id, kind: 'buy', team: null, ext: { lg: lg.name, team: pick(lg.teams), color: pick(PALETTE.filter(c => c !== playerTeam().color)) }, r: state.round, haggled: false };
+  const o = { id: uid('o'), pid: d.id, kind: 'buy', team: null, ext: { lg: lg.name, team: pick(lg.teams || TEAM_DATA.map(t => t.name)), color: pick(PALETTE.filter(c => c !== playerTeam().color)) }, r: state.round, haggled: false };
   o.fee = round01(valueOf(d) * rand(1.25, 1.6)); o.sellOn = false;
   state.offers.push(o);
   return o;
@@ -1128,7 +1139,7 @@ const myApps = () => state.drivers.filter(d => d.applied === state.season && d.t
 const isApp = x => !isStaff(x) && x.applied === state.season && x.teamId !== state.teamId;
 function preWeek(wk) {
   const pT = playerTeam(), mine = raceSeats(state.teamId), worst = mine.length ? Math.min(...mine.map(drvOvr)) : 0;
-  const cands = state.drivers.filter(d => d.teamId !== state.teamId && !d.loan && !d.ext && d.applied !== state.season && d.age < 37 && (
+  const cands = state.drivers.filter(d => d.teamId !== state.teamId && !d.loan && !d.ext && !d.pre && d.applied !== state.season && d.appNo !== state.season && d.age < 37 && (
     (d.role === 'free' && drvOvr(d) >= worst - 4) ||
     (d.role === 'reserve' && d.teamId && moodOf(d) < 50 && drvOvr(d) - lvlOff() >= 72) ||
     (d.role === 'race' && d.teamId && moodOf(d) < 40)));   // ab „Unruhig“
@@ -1139,6 +1150,25 @@ function preWeek(wk) {
     const why = d.role === 'free' ? 'ist vertragsfrei' : d.role === 'reserve' ? 'ist bei ' + team(d.teamId).name + ' nur Ersatz und will Stammfahrer werden' : 'ist bei ' + team(d.teamId).name + ' unzufrieden';
     pushNews('📩 Bewerbung: ' + d.name + ' (' + ratingOf(d) + ') ' + why + ' – im Markt ansehen.', wk);
   }
+  // Die besten Fahrer wollen zu den besten Teams: Topteams holen sich in der Vorbereitung Stärkere von schwächeren Teams (höchstens 3)
+  const tops = aiTeams().sort((a, b) => attractiveness(b.id) - attractiveness(a.id)).slice(0, 3);
+  tops.forEach(t => {
+    if ((state.topMoves || 0) >= 3 || Math.random() > 0.3) return;
+    const w = raceSeats(t.id).filter(x => !x.loan).sort((a, b) => drvOvr(a) - drvOvr(b))[0]; if (!w) return;
+    const d = state.drivers.filter(x => x.teamId && x.teamId !== state.teamId && x.teamId !== t.id && !x.loan && !x.pre && x.age < 35 && (x.role === 'race' || x.role === 'reserve') && attractiveness(x.teamId) < attractiveness(t.id) && drvOvr(x) > drvOvr(w) + 2).sort((a, b) => drvOvr(b) - drvOvr(a))[0];
+    if (!d) return;
+    const from = team(d.teamId).name;
+    aiSign(d, t.id, true); d.applied = null; d.mood = Math.min(100, moodOf(d) + 20);
+    state.topMoves = (state.topMoves || 0) + 1;
+    let extra = '';
+    if (d.sellOn) {   // früher von dir verkauft: du kassierst mit
+      const fee = round01(valueOf(d) * rand(0.9, 1.25)), share = d.sellOn.team === state.teamId ? round01(fee * d.sellOn.pct) : 0;
+      if (share) { state.money += share; extra = ' 💸 Weiterverkaufsbeteiligung: ' + fmtMoney(share) + '!'; }
+      d.sellOn = null;
+    }
+    pushNews('⭐ ' + d.name + ' (' + ratingOf(d) + ') wechselt von ' + from + ' zum Topteam ' + t.name + '.' + extra, wk);
+  });
+  aiSeatAll();
   // Unzufriedene starke Ersatzfahrer wechseln zu schwächeren Teams, wo sie Stammfahrer sind (höchstens 2 pro Vorbereitung)
   state.drivers.filter(d => d.role === 'reserve' && d.teamId && d.teamId !== state.teamId && !d.loan && moodOf(d) < 50 && drvOvr(d) - lvlOff() >= 74).forEach(d => {
     if ((state.preMoves || 0) >= 2 || Math.random() > 0.35) return;
@@ -1312,6 +1342,14 @@ function fixDupNames() {
 function ensureMgmt() {
   if (!state) return;
   if (!state.hier) state.hier = { mode: 'equal', first: 0 };
+  // Reglement mit Forschung (ab v68). Ältere Stände: Termin so legen, dass genug Zeit zum Forschen bleibt
+  if (!state.reg || state.reg.my == null) {
+    const old = state.reg;
+    state.reg = regNew(Math.max(state.season + 3, old ? old.season : 0), state.season, old ? old.areas : null);
+    if (old) pushNews('📜 Das neue Reglement für ' + regNames(state.reg.areas) + ' kommt erst zur Saison ' + state.reg.season + ' – bis dahin kannst du in der Technik dafür forschen.');
+  }
+  // Einmalige Neuordnung: aufgeblähte Werte älterer Spielstände werden zur nächsten Saison neu eingestuft (Reihenfolge bleibt)
+  if (!state.carFix1) { state.carFix1 = true; if (carsInflated()) { state.carReset = true; pushNews('📜 Große Reglement-Reform zur nächsten Saison: Alle Autowerte werden neu eingestuft – wie zu Spielbeginn, aber die Reihenfolge und die Abstände bleiben.'); } }
   if (!state.weekend) releaseStandIns();
   uniqueColors();
   fixDupNames();
@@ -1674,14 +1712,32 @@ const engCapped = () => { const t = playerTeam(); return !isWorks(t) && t.car.en
 const tdFactor = () => 0.75 + staffR(state.teamId, 'td') / 200;
 // Aufholbonus: je weiter dein Auto in einem Bereich hinter dem Liga-Schnitt liegt, desto mehr bringt ein Upgrade (bis +50 %), vorne etwas weniger
 const areaAvg = a => { const ts = aiTeams(); return ts.reduce((x, t) => x + t.car[a], 0) / Math.max(1, ts.length); };
+// KI-Teams entwickeln deutlich langsamer als ein gut geführtes Spielerteam – sonst landen auf Dauer alle Autos bei 99
+const AI_DEV = 0.4;
 const catchUp = a => a === 'rel' ? 1 : clamp(1 + (areaAvg(a) - playerTeam().car[a]) * 0.06, 0.8, 1.5);
 function partSpec(area, part, express) {
   const lvl = playerTeam().car[area], td = staffR(state.teamId, 'td');
   let cost = part[2] * M * eco() * (1 + Math.max(0, lvl - 70 - lvlOff()) * 0.04) * (1 - 0.06 * (facLvl('lab') - 1));
   let weeks = Math.max(1, Math.round(part[4] * (1.25 - td / 200) * (1 - 0.08 * (facLvl('factory') - 1))));
-  const gain = part[3] * 1.05 * catchUp(area) * tdFactor() * (1 + 0.05 * (facLvl('wind') - 1));
+  const gain = part[3] * 1.2 * catchUp(area) * tdFactor() * (1 + 0.05 * (facLvl('wind') - 1));
   if (express) { cost *= 1.5; weeks = Math.max(1, Math.ceil(weeks * 0.55)); }
   return { cost: round01(cost), weeks, gain };
+}
+function regCard() {
+  const R = state.reg; if (!R) return '';
+  const left = R.season - state.season, fc = regForecast(), me = fc.findIndex(x => x.t.id === state.teamId) + 1, cost = regCost();
+  const ai = aiTeams().map(t => regAI(t.id)), avg = ai.reduce((a, b) => a + b, 0) / ai.length, now = regFrac();
+  const pct = v => Math.round(v * 100) + ' %';
+  return `<section class="card${left <= 1 ? ' pre' : ''}"><div class="cap">📜 Neues Reglement zur Saison ${R.season} · ${left <= 1 ? 'nächste Saison!' : 'in ' + left + ' Saisons'}</div>
+    <p class="small">Betroffen: <b>${regNames(R.areas)}</b>. Dann verlieren alle Teams dort fast ihren ganzen Vorsprung – vorne liegt, wer vorher am meisten dafür geforscht hat. Ohne Forschung landest du eher hinten.</p>
+    ${R.areas.includes('engine') && !isWorks(playerTeam()) ? `<p class="small muted">⚠️ Motor: Als Kundenteam bekommst du höchstens, was ${esc(makerName(playerTeam().eng.sup))} liefert – Forschung hilft beim Motor nur bis zu dieser Grenze.</p>` : ''}
+    <div class="fin"><span>Deine Forschung</span><b>${pct(R.my)}${R.spent ? ' · ' + fmtMoney(R.spent) : ''}</b></div>
+    <div class="fin"><span>KI-Teams bis zum Stichtag (geschätzt)</span><b>Ø ${pct(avg)} · beste ${pct(Math.max(...ai))}</b></div>
+    <div class="fin"><span>Die anderen jetzt etwa bei</span><b>Ø ${pct(avg * now)}</b></div>
+    <button class="btn wide ${state.money < cost ? '' : 'primary'}" data-act="regres" ${state.money < cost ? 'disabled' : ''} style="margin-top:8px">🔬 Forschung +10 % · ${fmtMoney(cost)}</button>
+    <div class="cap">Prognose der Experten ab Saison ${R.season}</div>
+    <div class="regfc">${fc.map((x, i) => `<span class="${x.t.id === state.teamId ? 'me' : ''}"><b>${i + 1}</b><i class="tdot" style="background:${x.t.color}"></i>${esc(x.t.id === state.teamId ? 'Du' : x.t.name.split(' ')[0])}</span>`).join('')}</div>
+    <p class="muted small">Du liegst in der Prognose auf <b>Rang ${me}</b>. Genau weiß es niemand – die Einschätzung schwankt von Woche zu Woche. Jede Stufe wird etwas teurer, und der Nutzen nimmt ab.</p></section>`;
 }
 function readyLabel(doneWeek) {
   for (let r = state.round; r < CAL_WEEKS.length; r++) if (CAL_WEEKS[r] >= doneWeek) return 'bereit für Rennen ' + (r + 1) + ' · ' + TRACKS[state.calendar[r].track].name;
@@ -3020,7 +3076,7 @@ function finishRace() {
 
   // KI-Teams entwickeln ihre Autos weiter
   const engGain = {}, avgCar = state.teams.reduce((x, t) => x + ovr(t.car), 0) / state.teams.length;
-  if (state.makers) Object.keys(state.makers).forEach(k => { const m = state.makers[k], b = m.eng; m.eng = Math.min(99, m.eng + rand(0, 1.3) * 0.5); engGain[k] = m.eng - b; });
+  if (state.makers) Object.keys(state.makers).forEach(k => { const m = state.makers[k], b = m.eng; m.eng = Math.min(99, m.eng + rand(0, 1.3) * 0.5 * AI_DEV); engGain[k] = m.eng - b; });
   state.teams.slice().sort((a, b) => (isWorks(b) ? 1 : 0) - (isWorks(a) ? 1 : 0)).forEach(t => {
     if (t.id === pT.id) return;
     // KI-Entwicklung im Rahmen des Budgets: reiche Teams schneller, arme langsamer (≈ +3 bis +7 pro Bereich und Saison)
@@ -3028,10 +3084,10 @@ function finishRace() {
     const fc = t.fac || facOf(t), lead = ovr(t.car) - avgCar, f = 0.5 * Math.pow(t.sponsor / (7 * M * eco() * RF), 1.3) * (0.85 + 0.05 * (fc.factory + fc.wind) / 2) * clamp(1 - lead * 0.06, 0.3, 1.3);
     ['aero', 'engine', 'chassis'].forEach(a => {
       const before = t.car[a];
-      t.car[a] = Math.min(99, before + rand(0, 1.3) * f);
+      t.car[a] = Math.min(99, before + rand(0, 1.3) * f * AI_DEV);
       if (a === 'engine') { if (isWorks(t)) engGain[t.id] = t.car.engine - before; else t.car.engine = Math.max(before, Math.min(t.car.engine, engCap(t))); }
     });
-    t.car.rel = Math.min(99, t.car.rel + rand(0, 0.8));
+    t.car.rel = Math.min(99, t.car.rel + rand(0, 0.8) * AI_DEV);
   });
   // Kundenmotor: Werkspartner bekommen die Hälfte jeder Weiterentwicklung des Herstellers, normale Kunden knapp ein Drittel
   if (!isWorks(pT) && engGain[pT.eng.sup]) pT.car.engine = Math.max(pT.car.engine, Math.min(engCap(pT), pT.car.engine + engGain[pT.eng.sup] * (pT.eng.partner ? 0.5 : 0.3)));
@@ -4043,7 +4099,7 @@ const HQ_TABS = {
     const eng = s => { const x = staffOf(pid, 'eng', s), dn = seats.find(d => d.seat === s); const title = '🎧 Renningenieur · ' + (dn ? esc(lastName(dn.name)) : 'Cockpit ' + (s + 1)); return x ? personCard(x, title, `<div class="eff">${staffEffect(x)}</div>${staffDev(x)}`) : emptyCard(title, 'eng'); };
     const st = role => { const x = staffOf(pid, role), title = STAFF_ROLES[role].icon + ' ' + STAFF_ROLES[role].name; return x ? personCard(x, title, `<div class="eff">${staffEffect(x)}</div>${staffDev(x)}`) : emptyCard(title, 'staff'); };
     return `<section class="card"><div class="cap">Gehälter</div><div class="fin"><span>Gesamt pro Saison</span><b>${fmtMoney(payroll())}</b></div><div class="fin"><span>Pro Rennen</span><b>${fmtMoney(payroll() / RACES)}</b></div></section>
-      <div class="sect">🏎️ Fahrer</div>${hierCard(seats)}${seatCard(0)}${seatCard(1)}${resCard}
+      <div class="sect">🏎️ Fahrer</div>${hierCard(seats)}${seatCard(0)}${seatCard(1)}${resCard}${(() => { const pr = state.drivers.filter(d => d.pre); return pr.length ? `<section class="card"><div class="cap">📝 Vorverträge · kommen zur Saison ${state.season + 1}</div>${pr.map(d => `<div class="fin"><span>${esc(d.name)} (${ratingOf(d)}) · ${d.pre.target === 'res' ? 'Ersatzfahrer' : 'Cockpit ' + (+d.pre.target.slice(4) + 1)}</span><b>${fmtMoney(d.pre.sal)}/Jahr</b></div>`).join('')}</section>` : ''; })()}
       <div class="sect">🎧 Renningenieure</div>${eng(0)}${eng(1)}
       <div class="sect">🏢 Personal</div>${st('td')}${st('pit')}${st('scout')}
       <section class="card"><div class="cap">So funktionieren Verträge</div><p class="muted small">Verträge laufen bis zum Ende der angegebenen Saison. Wer nicht verlängert wird, verlässt das Team nach der Saison. Bei einer Entlassung ist eine Abfindung von 50 % des Restgehalts fällig. Die Gehälter werden anteilig nach jedem Rennen gezahlt.</p></section>`;
@@ -4066,10 +4122,10 @@ const HQ_TABS = {
       const role = isStaff(x) ? staffTitle(x) : x.ext ? (x.ext.tier > curTier() ? '⬆️ höhere Liga' : x.ext.tier < curTier() ? '⬇️ untere Liga' : '↔️ gleiche Stufe') : (x.role === 'race' ? fm(x, 'Stammfahrer', 'Stammfahrerin') : x.role === 'reserve' ? fm(x, 'Ersatzfahrer', 'Ersatzfahrerin') : fm(x, 'Fahrer', 'Fahrerin'));
       const extra = isStaff(x) ? ' · ' + staffTrend(addStaffDev(x))[0] + ' <span class="stars">' + stars(x.pot - lvlOff() * 0.6, 52, 9) + '</span>' : ' · <span class="stars">' + stars(x.pot - lvlOff(), 72, 5) + '</span>' + (traitOf(x) ? ' · ' + TRAITS[traitOf(x)][0] + ' ' + fm(x, TRAITS[traitOf(x)][1], TRAITS[traitOf(x)][2]) : '');
       const refused = x.refused === rk;
-      return `<button class="mrow${refused ? ' refused' : ''}" data-act="deal" data-id="${x.id}">${face(x, 'sm')}<span class="rt ${rateCls(r)}">${r}</span><span class="mi"><b>${esc(x.name)}</b><small>${role} · ${x.age} J. · ${x.nat}${extra}</small><small>${x.ext ? `<i class="tdot" style="background:${x.ext.color}"></i>${esc(x.ext.team)} · ${esc(x.ext.lg)} (Stufe ${x.ext.tier})` : t ? `<i class="tdot" style="background:${t.color}"></i>${esc(t.name)} · bis S${x.contract}` : '<span class="pos">Vertragsfrei</span>'}${refused ? ' · <span class="neg">lehnt ab</span>' : ''}${wantsToStay(x) ? ' · <span class="neg">🔒 will bleiben</span>' : ''}</small></span><span class="mr"><b>${fmtMoney(dem)}</b><small>pro Jahr</small><small>${fee ? 'Ablöse ' + fmtMoney(fee) : 'ablösefrei'}</small></span></button>`;
+      return `<button class="mrow${refused ? ' refused' : ''}" data-act="deal" data-id="${x.id}">${face(x, 'sm')}<span class="rt ${rateCls(r)}">${r}</span><span class="mi"><b>${esc(x.name)}</b><small>${role} · ${x.age} J. · ${x.nat}${extra}</small><small>${x.ext ? `<i class="tdot" style="background:${x.ext.color}"></i>${esc(x.ext.team)} · ${esc(x.ext.lg)} (Stufe ${x.ext.tier})` : t ? `<i class="tdot" style="background:${t.color}"></i>${esc(t.name)} · bis S${x.contract}` : '<span class="pos">Vertragsfrei</span>'}${refused ? ' · <span class="neg">lehnt ab</span>' : ''}${x.pre ? ' · <span class="pos">📝 kommt zu dir</span>' : canPre(x) ? ' · <span class="pos">Vertrag läuft aus</span>' : wantsToStay(x) ? ' · <span class="neg">🔒 will bleiben</span>' : ''}</small></span><span class="mr"><b>${fmtMoney(dem)}</b><small>pro Jahr</small><small>${fee ? 'Ablöse ' + fmtMoney(fee) : 'ablösefrei'}</small></span></button>`;
     }).join('');
     const apps = myApps();
-    const appCard = apps.length ? `<section class="card"><div class="cap">📩 Bewerbungen · ${apps.length}</div><p class="muted small" style="margin:0 0 6px">Diese Fahrer wollen zu dir: günstiger und eher bereit zu unterschreiben.</p>${apps.map(x => `<button class="mrow" data-act="deal" data-id="${x.id}">${face(x, 'sm')}<span class="rt ${rateCls(ratingOf(x))}">${ratingOf(x)}</span><span class="mi"><b>${esc(x.name)}</b><small>${x.role === 'free' ? 'vertragsfrei' : (x.role === 'reserve' ? 'Ersatz' : 'Stamm') + ' bei ' + esc(team(x.teamId).name)} · ${x.age} J. · ${moodLabel(moodOf(x)).join(' ')}</small></span><span class="mr"><b>${fmtMoney(demandOf(x))}</b><small>pro Jahr</small><small>${feeOf(x) ? 'Ablöse ' + fmtMoney(feeOf(x)) : 'ablösefrei'}</small></span></button>`).join('')}</section>` : '';
+    const appCard = apps.length ? `<section class="card"><div class="cap">📩 Bewerbungen · ${apps.length}</div><p class="muted small" style="margin:0 0 6px">Diese Fahrer wollen zu dir: günstiger und eher bereit zu unterschreiben.</p>${apps.map(x => `<div class="approw"><button class="mrow" data-act="deal" data-id="${x.id}">${face(x, 'sm')}<span class="rt ${rateCls(ratingOf(x))}">${ratingOf(x)}</span><span class="mi"><b>${esc(x.name)}</b><small>${x.role === 'free' ? 'vertragsfrei' : (x.role === 'reserve' ? 'Ersatz' : 'Stamm') + ' bei ' + esc(team(x.teamId).name)} · ${x.age} J. · ${moodLabel(moodOf(x)).join(' ')}</small></span><span class="mr"><b>${fmtMoney(demandOf(x))}</b><small>pro Jahr</small><small>${feeOf(x) ? 'Ablöse ' + fmtMoney(feeOf(x)) : 'ablösefrei'}</small></span></button><button class="rej" data-act="apprej" data-id="${x.id}" aria-label="Ablehnen">✕</button></div>`).join('')}</section>` : '';
     return `${offersCard()}${appCard}<section class="card"><div class="seg">${Object.keys(kinds).map(k => `<button data-act="mkt" data-v="${k}" class="${ui.mkt === k ? 'on' : ''}">${kinds[k]}</button>`).join('')}</div>
       ${ui.mkt === 'staff' ? `<div class="seg" style="margin-top:6px">${[['', 'Alle'], ['td', '📐 Techn. Dir.'], ['pit', '🔧 Boxencrew'], ['scout', '🔭 Scout']].map(r => `<button data-act="mktrole" data-v="${r[0]}" class="${(ui.mktRole || '') === r[0] ? 'on' : ''}">${r[1]}</button>`).join('')}</div>` : ''}
       ${`<div class="seg" style="margin-top:6px"><button data-act="mktfree" data-v="0" class="${!ui.mktFree ? 'on' : ''}">Alle</button><button data-act="mktfree" data-v="1" class="${ui.mktFree ? 'on' : ''}">Nur vertragsfrei</button></div>`}
@@ -4109,7 +4165,7 @@ const HQ_TABS = {
 
   dev() {
     const t = playerTeam(), td = staffOf(state.teamId, 'td'), busy = state.projects.length >= factorySlots();
-    return `<section class="card">
+    return `${regCard()}<section class="card">
         <div class="cap">🏭 Fabrik · ${state.projects.length}/${factorySlots()} Projekte · Woche ${state.week}</div>
         ${state.projects.length ? state.projects.map(projRow).join('') : '<p class="muted small">Keine laufenden Projekte. Gib unten neue Bauteile in Auftrag.</p>'}
         <p class="muted small">📐 Technischer Direktor: ${td ? esc(td.name) + ' (' + td.rating + ')' : 'unbesetzt (45)'} · ${td ? staffEffect(td) : ''}</p>
@@ -4363,7 +4419,8 @@ function updateMood(cls) {
 /* ---------- Verhandlungen ---------- */
 function dealTargets(x) {
   const pid = state.teamId;
-  const lbl = (p, empty) => p ? 'ersetzt ' + p.name + ' (' + ratingOf(p) + ')' + (severance(p) ? ' · Abfindung ' + fmtMoney(severance(p)) : '') : empty;
+  const later = ui.deal && ui.deal.later && canPre(x), sv = p => later ? preSev(p) : severance(p);
+  const lbl = (p, empty) => p ? 'ersetzt ' + p.name + ' (' + ratingOf(p) + ')' + (sv(p) ? ' · Abfindung ' + fmtMoney(sv(p)) + (later ? ' beim Wechsel' : '') : '') : empty;
   if (!isStaff(x)) {
     const s = raceSeats(pid), r = reserveOf(pid);
     return [0, 1].map(n => ['seat' + n, 'Stammfahrer · Cockpit ' + (n + 1), lbl(s.find(d => d.seat === n), 'Cockpit ist frei')])
@@ -4371,6 +4428,27 @@ function dealTargets(x) {
   }
   if (x.role === 'eng') return [0, 1].map(n => { const dn = raceSeats(pid).find(d => d.seat === n); return ['eng' + n, 'Renningenieur für ' + (dn ? dn.name : 'Cockpit ' + (n + 1)), lbl(staffOf(pid, 'eng', n), 'Platz ist frei')]; });
   return [['role', STAFF_ROLES[x.role].name, lbl(staffOf(pid, x.role), 'Platz ist frei')]];
+}
+// Vorvertrag: Fahrer mit auslaufendem Vertrag wechseln zur neuen Saison – ohne Ablöse
+const canPre = x => !isStaff(x) && x.teamId && x.teamId !== state.teamId && !x.ext && !x.loan && !x.pre && (x.contract || 0) <= state.season && state.round < state.calendar.length;
+const preSev = p => p && p.contract > state.season ? round01((p.salary || 0) * (p.contract - state.season) * 0.5) : 0;   // Abfindung erst beim Wechsel, nur für das Restjahr danach
+function applyPre(ns, switched, notes) {
+  state.drivers.filter(d => d.pre).forEach(d => {
+    const P = d.pre; delete d.pre;
+    if (switched) { notes.push('📝 Vorvertrag mit ' + d.name + ' verfällt – du hast das Team gewechselt.'); return; }
+    if (d.teamId && d.teamId !== state.teamId) releasePerson(d);
+    const occ = replacedOf(d, P.target);
+    if (occ && occ !== d) {
+      const sev = occ.contract >= ns ? round01((occ.salary || 0) * (occ.contract - ns + 1) * 0.5) : 0;
+      state.money -= sev; releasePerson(occ);
+      notes.push('👋 ' + occ.name + ' macht Platz für ' + d.name + (sev ? ' (Abfindung ' + fmtMoney(sev) + ')' : '') + '.');
+    }
+    let role = 'reserve', slot = 0;
+    if (P.target.startsWith('seat')) { role = 'race'; slot = +P.target.slice(4); }
+    assignTo(d, state.teamId, role, slot, ns + P.years - 1, P.sal);
+    d.applied = null;
+    notes.push('✍️ ' + d.name + ' kommt wie vereinbart – ablösefrei, Vertrag bis Saison ' + d.contract + '.');
+  });
 }
 function replacedOf(x, target) {
   const pid = state.teamId;
@@ -4397,20 +4475,22 @@ SHEETS.confirm = function () {
   return sheetHead(c.title) + `<div class="cf">${c.html}</div><div class="sh-btns"><button class="btn" data-act="closesheet">Abbrechen</button><button class="btn primary" data-act="cfok">${c.okLabel}</button></div>`;
 };
 SHEETS.deal = function () {
-  const d = ui.deal, x = person(d.id), sp = isStaff(x), r = ratingOf(x);
+  const d = ui.deal, x = person(d.id), sp = isStaff(x), r = ratingOf(x), pre = !d.renew && canPre(x), later = pre && d.later;
   const dem = demandOf(x, d.renew), sal = round01(dem * d.ratio);
-  const fee = d.renew ? 0 : feeOf(x);
+  const fee = d.renew || later ? 0 : feeOf(x);
   const targets = d.renew ? [] : dealTargets(x);
-  const rep = d.renew ? null : replacedOf(x, d.target), sev = rep ? severance(rep) : 0;
-  const ch = chanceOf(x, d.ratio, d.years, d.renew), refused = x.refused === roundKey();
-  const t = x.teamId ? team(x.teamId) : null, up = fee + sev;
-  const until = d.renew ? state.season + d.years : state.season + d.years - 1;
+  const rep = d.renew ? null : replacedOf(x, d.target), sev = rep ? (later ? preSev(rep) : severance(rep)) : 0;
+  const ch = chanceOf(x, d.ratio, d.years, d.renew, later), refused = x.refused === roundKey();
+  const t = x.teamId ? team(x.teamId) : null, up = later ? 0 : fee + sev;
+  const until = d.renew || later ? state.season + d.years : state.season + d.years - 1;
   const chTxt = ch > 0.75 ? 'sehr hoch' : ch > 0.55 ? 'gut' : ch > 0.35 ? 'mittel' : ch > 0.18 ? 'gering' : 'sehr gering';
   return sheetHead(d.renew ? '✍️ Vertragsverlängerung' : '🤝 Verhandlung') + `
     <div class="pc-top">${face(x)}<span class="rt ${rateCls(r)}">${r}</span><div class="pinfo"><b>${esc(x.name)}</b><small>${sp ? STAFF_ROLES[x.role].name : 'Fahrer'} · ${x.age} J. · ${x.nat}</small><small>${t ? esc(t.name) + ' · Vertrag bis S' + x.contract + ' · ' + fmtMoney(x.salary) + '/Jahr' : 'Vertragsfrei'}</small></div></div>
     ${!sp && traitTag(x) ? `<div class="small" style="margin:6px 0">${traitTag(x)} <span class="muted">· ${TRAITS[traitOf(x)][3]}</span></div>` : ''}
     ${x.teamId ? `<div class="small muted" style="margin:2px 0 6px">Stimmung im Team: <b>${moodLabel(moodOf(x))[0]} ${moodLabel(moodOf(x))[1]}</b></div>` : ''}
     ${sp ? `<p class="muted small">${STAFF_ROLES[x.role].desc}<br><b>${staffEffect(x)}</b></p>` : `<div class="kv"><span>Tempo <b>${Math.round(x.pace)}</b></span><span>Konstanz <b>${Math.round(x.cons)}</b></span><span>Reifen <b>${Math.round(x.tyre)}</b></span><span>Potenzial <span class="stars">${stars(x.pot - lvlOff(), 72, 5)}</span></span></div>`}
+    ${pre ? `<div class="cap">Wechsel</div><div class="seg"><button data-act="dealwhen" data-v="0" class="${later ? '' : 'on'}">Sofort${feeOf(x) ? ' · Ablöse' : ''}</button><button data-act="dealwhen" data-v="1" class="${later ? 'on' : ''}">📝 Zur Saison ${state.season + 1} · ablösefrei</button></div>
+    <div class="muted small" style="margin-top:4px">${later ? 'Vorvertrag: Sein Vertrag läuft aus, er kommt zur neuen Saison ohne Ablöse. Bis dahin fährt er für ' + esc(t.name) + '.' : 'Sein Vertrag läuft Ende der Saison aus – mit einem Vorvertrag sparst du die Ablöse.'}</div>` : ''}
     <div class="cap">Gehaltsangebot · Forderung ${fmtMoney(dem)}/Jahr</div>
     <div class="seg">${[0.9, 1, 1.15, 1.3].map(v => `<button data-act="dealratio" data-v="${v}" class="${d.ratio === v ? 'on' : ''}">${Math.round(v * 100)} %</button>`).join('')}</div>
     <div class="muted small" style="margin-top:4px">= <b>${fmtMoney(sal)}</b> pro Jahr · ${fmtMoney(sal / 10)} pro Rennen</div>
@@ -4422,7 +4502,7 @@ SHEETS.deal = function () {
       : targets.length ? `<div class="cap">Position</div><p class="small">${targets[0][1]} – ${esc(targets[0][2])}</p>` : ''}
     <div class="pitsum">
       ${fee ? `<div class="fin"><span>Ablöse an ${esc(x.ext ? x.ext.team + ' (' + x.ext.lg + ')' : t.name)}</span><b>${fmtMoney(fee)}</b></div>` : ''}
-      ${rep ? `<div class="fin"><span>Abfindung ${esc(lastName(rep.name))}</span><b>${fmtMoney(sev)}</b></div>` : ''}
+      ${rep ? `<div class="fin"><span>Abfindung ${esc(lastName(rep.name))}${later ? ' (beim Wechsel)' : ''}</span><b>${fmtMoney(sev)}</b></div>` : ''}
       <div class="fin"><span>Sofort fällig</span><b class="${up > state.money ? 'neg' : ''}">${fmtMoney(up)}</b></div>
       <div class="fin"><span>Chance auf Zusage</span><b>${Math.round(ch * 100)} % · ${chTxt}</b></div>
       <div class="chbar"><i style="width:${ch * 100}%"></i></div>
@@ -4479,6 +4559,7 @@ function startWeekend() {
     advanceWeek(CAL_WEEKS[state.round]);
     const notes = [];
     state.teams.forEach(t => fillVacancies(t.id, t.id === state.teamId ? notes : null));
+    aiSeatAll();
     pickStandIns(notes);
     notes.forEach(pushNews);
     const plan = makeWeather(tr);
@@ -4670,22 +4751,34 @@ const ACT = {
   mkt(d) { ui.mkt = d.v; if (d.go) ui.tab = 'market'; refreshHQ(); },
   mktrole(d) { ui.mktRole = d.v || ''; refreshHQ(); },
   mktfree(d) { ui.mktFree = d.v === '1'; refreshHQ(); },
-  deal(d) { const x = person(d.id); ui.deal = { id: x.id, ratio: 1, years: 2, target: defaultTarget(x), renew: false }; openSheet('deal'); },
+  deal(d) { const x = person(d.id); if (x.pre) { toast('📝 ' + x.name + ' hat schon für die nächste Saison bei dir unterschrieben'); return; } ui.deal = { id: x.id, ratio: 1, years: 2, target: defaultTarget(x), renew: false }; openSheet('deal'); },
   renew(d) { ui.deal = { id: d.id, ratio: 1, years: 2, target: null, renew: true }; openSheet('deal'); },
+  regres() {
+    const R = state.reg, c = regCost(); if (!R || state.money < c) { toast('Nicht genug Budget'); return; }
+    state.money -= c; R.my = Math.round((R.my + 0.1) * 100) / 100; R.spent = round01((R.spent || 0) + c);
+    toast('🔬 Reglement-Forschung jetzt bei ' + Math.round(R.my * 100) + ' %'); save(); refreshHQ();
+  },
+  apprej(d) { const x = drv(d.id); if (!x) return; x.applied = null; x.appNo = state.season; toast('📩 Bewerbung von ' + x.name + ' abgelehnt'); save(); refreshHQ(); },
+  dealwhen(d) { ui.deal.later = d.v === '1'; renderSheet(); },
   dealratio(d) { ui.deal.ratio = parseFloat(d.v); renderSheet(); },
   dealyears(d) { ui.deal.years = +d.v; renderSheet(); },
   dealtarget(d) { ui.deal.target = d.v; renderSheet(); },
   dealoffer() {
-    const d = ui.deal, x = person(d.id);
-    const sal = round01(demandOf(x, d.renew) * d.ratio), fee = d.renew ? 0 : feeOf(x);
-    const rep = d.renew ? null : replacedOf(x, d.target), sev = rep ? severance(rep) : 0;
+    const d = ui.deal, x = person(d.id), later = !d.renew && d.later && canPre(x);
+    const sal = round01(demandOf(x, d.renew) * d.ratio), fee = d.renew || later ? 0 : feeOf(x);
+    const rep = d.renew ? null : replacedOf(x, d.target), sev = rep && !later ? severance(rep) : 0;
     if (state.money < fee + sev) { toast('Nicht genug Budget'); return; }
     if (!d.renew && wantsToStay(x)) { toast('🔒 ' + x.name + ' will nicht wechseln'); return; }
-    const ch = chanceOf(x, d.ratio, d.years, d.renew);
+    const ch = chanceOf(x, d.ratio, d.years, d.renew, later);
     closeSheet();
     if (Math.random() > ch) {
       x.refused = roundKey(); save();
       toast('❌ ' + x.name + ' lehnt dein Angebot ab.'); refreshAny(); return;
+    }
+    if (later) {
+      x.pre = { target: d.target, years: d.years, sal };
+      pushNews('📝 Vorvertrag: ' + x.name + ' kommt zur Saison ' + (state.season + 1) + ' – ablösefrei (' + fmtMoney(sal) + '/Jahr, ' + d.years + (d.years === 1 ? ' Saison' : ' Saisons') + ').');
+      save(); toast('📝 ' + x.name + ' kommt zur nächsten Saison!'); refreshAny(); return;
     }
     state.money -= fee + sev;
     if (d.renew) { x.salary = sal; x.contract = state.season + d.years; }
@@ -4926,6 +5019,56 @@ const ACT = {
   },
 };
 
+// Reglement-Änderungen: alle paar Jahre werden 1–2 Bereiche neu geregelt – alle Autos verlieren dort Leistung, die Karten werden neu gemischt
+const regAreas = () => ['aero', 'engine', 'chassis'].sort(() => Math.random() - 0.5).slice(0, randi(1, 2));
+const regNames = a => a.map(k => AREAS[k][0]).join(' & ');
+// Forschung fürs neue Reglement: 1,0 = übliches Niveau eines Topteams. Wer gar nicht forscht, fällt zurück; viel Forschung bringt viel, aber mit abnehmendem Nutzen.
+function regNew(season, from, areas) { return { season, areas: areas || regAreas(), my: 0, spent: 0, ai: {}, mk: {}, from }; }
+function regAI(id) {   // Forschungsziel eines KI-Teams bis zum Stichtag (reiche Teams forschen mehr)
+  const R = state.reg; R.ai = R.ai || {};
+  if (R.ai[id] == null) { const ts = state.teams.slice().sort((a, b) => b.sponsor - a.sponsor), i = Math.max(0, ts.findIndex(t => t.id === id)); R.ai[id] = Math.round(clamp(0.95 - i * 0.065 + rand(-0.1, 0.1), 0.25, 1.1) * 100) / 100; }
+  return R.ai[id];
+}
+const regFrac = () => { const R = state.reg, n = Math.max(1, R.season - (R.from || state.season)); return clamp((state.season - (R.from || state.season) + state.round / Math.max(1, state.calendar.length)) / n, 0, 1); };
+const regLevel = id => id === state.teamId ? (state.reg.my || 0) : regAI(id);
+const regCost = () => round01(Mx(1.0) * (state.reg.areas.length > 1 ? 1.4 : 1) * (1 + state.reg.my * 0.4));
+// neuer Wert eines Bereichs nach dem Reglement: kleiner Rest vom alten Stand, viel aus der Forschung, etwas Glück
+function regValue(t, a, r, noise) {
+  const B = tierBase(), adapt = (staffR(t.id, 'td') - 60) * 0.1 + (t.id === state.teamId ? (facLvl('wind') - 1) * 0.6 : 0);
+  return clamp(B - 4 + (t.car[a] - B) * 0.15 + 8 * Math.sqrt(Math.max(0, r)) + adapt + (noise || 0), B - 20, 99);
+}
+// Experten-Prognose: Reihenfolge der Teams nach dem Reglement (wackelt je nach Woche etwas – genau weiß es niemand)
+const regMk = k => { const R = state.reg; R.mk = R.mk || {}; if (R.mk[k] == null) R.mk[k] = Math.round(rand(0.5, 1) * 100) / 100; return R.mk[k]; };
+// Motor eines Herstellers nach dem Reglement (Werksteam der Liga oder externer Hersteller)
+const regMakerEng = k => team(k) ? regValue(team(k), 'engine', regLevel(k)) : state.makers && state.makers[k] ? tierBase() + 2 + (state.makers[k].eng - tierBase()) * 0.15 + 8 * Math.sqrt(regMk(k)) : tierBase();
+function regForecast() {
+  const R = state.reg, wk = Math.floor(state.week) + state.season * 50;
+  const wob = id => { let h = 0; for (const ch of id + wk) h = (h * 31 + ch.charCodeAt(0)) % 9973; return (h / 9973 - 0.5) * 3; };
+  const val = (t, a) => { const v = regValue(t, a, regLevel(t.id)); return a === 'engine' && !isWorks(t) ? Math.min(v, regMakerEng(t.eng.sup) - (t.eng.partner ? 0 : 2)) : v; };   // Kunden: höchstens, was der Hersteller liefert
+  return state.teams.map(t => ({ t, v: R.areas.reduce((s, a) => s + val(t, a), 0) / R.areas.length + wob(t.id) })).sort((a, b) => b.v - a.v);
+}
+function applyReg() {
+  const R = state.reg, B = tierBase();
+  if (R.areas.includes('engine') && state.makers) Object.keys(state.makers).forEach(k => { const m = state.makers[k]; m.eng = B + 2 + (m.eng - B) * 0.15 + 8 * Math.sqrt(regMk(k)) + rand(-2, 2); });
+  state.teams.forEach(t => R.areas.forEach(a => { t.car[a] = regValue(t, a, regLevel(t.id), rand(-2, 2)); }));
+  state.teams.forEach(t => { if (R.areas.includes('engine') && !isWorks(t)) t.car.engine = Math.min(t.car.engine, engCap(t)); });
+}
+// Einmalige Neuordnung aufgeblähter Spielstände: Verteilung wie zu Spielbeginn, Reihenfolge und (verkleinerte) Abstände bleiben
+const relBase = () => tierBase() + (5 - curTier()) * 3;
+function carsInflated() {
+  const B = tierBase(), m = k => state.teams.reduce((s, t) => s + t.car[k], 0) / state.teams.length;
+  return ['aero', 'engine', 'chassis'].some(k => m(k) > B + 9) || m('rel') > relBase() + 10;
+}
+function carReset() {
+  const B = tierBase();
+  [['aero', B + 0.5, 7.5], ['engine', B, 6.5], ['chassis', B + 0.5, 7.5], ['rel', relBase(), 5]].forEach(([k, mean, sd]) => {
+    const v = state.teams.map(t => t.car[k]), m = v.reduce((a, b) => a + b, 0) / v.length, cs = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length);
+    const f = clamp(sd / Math.max(0.5, cs), 0.3, 1.5);
+    state.teams.forEach(t => { t.car[k] = clamp(mean + (t.car[k] - m) * f, B - 25, 99); });
+  });
+  if (state.makers) { const ms = Object.values(state.makers), m = ms.reduce((a, x) => a + x.eng, 0) / ms.length; ms.forEach(x => { x.eng = clamp(B + 6 + (x.eng - m) * 0.5, B - 10, 99); }); }
+  state.teams.forEach(t => { if (!isWorks(t)) t.car.engine = Math.min(t.car.engine, engCap(t)); });
+}
 function newSeason() {
   const rv = seasonReview();
   const ts = teamStandings(), pos = ts.findIndex(t => t.id === state.teamId) + 1;
@@ -4937,9 +5080,18 @@ function newSeason() {
     const pT0 = playerTeam(); pT0.sponsor = round01(clamp(pT0.sponsor + (5.5 - pos) * Mx(0.25) * RF, Mx(3) * RF, Mx(10) * RF));
   }
   const pT = playerTeam();
-  state.teams.forEach(t => { ['aero', 'engine', 'chassis'].forEach(a => { t.car[a] = t.car[a] * 0.85 + tierBase() * 0.15; }); t.pts = 0; });
+  state.teams.forEach(t => { ['aero', 'engine', 'chassis'].forEach(a => { t.car[a] = t.car[a] * 0.85 + tierBase() * 0.15; }); t.car.rel = t.car.rel * 0.85 + relBase() * 0.15; t.pts = 0; });
   if (state.makers) Object.values(state.makers).forEach(m => { m.eng = m.eng * 0.85 + (tierBase() + 6) * 0.15; });
+  if (state.carReset) { carReset(); state.carReset = false; endNotes.push('📜 Große Reglement-Reform: Alle Autowerte wurden neu eingestuft – die Reihenfolge der Teams bleibt, die Zahlen sind wieder wie zu Spielbeginn.'); }
   const ns = state.season + 1, leaving = [];
+  if (state.reg && state.reg.season <= ns) {
+    const R = state.reg, myF = regForecast().findIndex(x => x.t.id === state.teamId) + 1;
+    applyReg();
+    const rk = state.teams.slice().sort((a, b) => R.areas.reduce((s, k) => s + b.car[k] - a.car[k], 0)).findIndex(t => t.id === state.teamId) + 1;
+    endNotes.push('📜 Neues Reglement für ' + regNames(R.areas) + ': Die Karten sind neu gemischt! Dein Team liegt dort jetzt auf Rang ' + rk + ' (Prognose war ' + myF + ')' + (R.spent ? ' – deine Forschung (' + fmtMoney(R.spent) + ') hat sich ausgezahlt.' : ' – ohne eigene Forschung.'));
+    state.reg = regNew(ns + randi(3, 5), ns);
+    endNotes.push('📜 Angekündigt: Zur Saison ' + state.reg.season + ' kommt das nächste neue Reglement für ' + regNames(state.reg.areas) + '. Forschung ist ab sofort in der Technik möglich.');
+  }
   // Leihen enden
   const back = [];
   loaned().filter(d => d.loan.until < ns).forEach(d => {
@@ -4958,9 +5110,11 @@ function newSeason() {
   state.drivers.filter(d => d.teamId && (d.role === 'race' || d.role === 'reserve')).concat(state.staff.filter(x => x.teamId)).forEach(p => {
     if ((p.contract || 0) >= ns) return;
     if (p.teamId === state.teamId) { leaving.push(p.name); releasePerson(p); }
+    else if (p.pre) releasePerson(p);   // hat schon bei dir unterschrieben
     else if (Math.random() < 0.72) { p.contract = ns + randi(0, 2); p.salary = fairSalary(p); }
     else releasePerson(p);
   });
+  applyPre(ns, switched, endNotes);
   // Die Besten der Liga werden von höheren Ligen weggekauft – höchstens 3 pro Saison. Nachrücker kommen aus der Liga darunter.
   const upNews = [], upTeams = new Set();
   if (curTier() < 5) {
@@ -5021,7 +5175,9 @@ function newSeason() {
     x.r0 = x.rating;
   });
   topUpFreeAgents();
-  state.teams.forEach(t => { if (t.id !== state.teamId || switched) fillVacancies(t.id); });   // nach Jobwechsel: auch das neue Team vollständig übernehmen
+  // freie Plätze: die attraktivsten Teams greifen zuerst zu (nach Jobwechsel auch das neue eigene Team)
+  state.teams.slice().sort((a, b) => attractiveness(b.id) - attractiveness(a.id)).forEach(t => { if (t.id !== state.teamId || switched) fillVacancies(t.id); });
+  aiSeatAll();
   state.season = ns; state.round = 0; state.week = 0; state.weekend = null; state.lastReport = null;
   state.projects.forEach(p => { p.start -= SEASON_WEEKS; p.done -= SEASON_WEEKS; });
   if (state.build) { state.build.start -= SEASON_WEEKS; state.build.done -= SEASON_WEEKS; }
@@ -5046,7 +5202,8 @@ function newSeason() {
   state.board = { conf: switched ? 60 : rv.fired ? 50 : rv.conf, goal: boardGoal(), season: ns };
   state.mgr = rv.mgr; state.review = null;
   if (state.legacy && state.legacy.k === 'oldstar') { const d = drv(state.legacy.pid); if (!d || d.teamId !== state.teamId) state.legacy = null; }
-  advanceWeek(0.5); state.week = -PRE_WEEKS; state.preMoves = 0;
+  advanceWeek(0.5); state.week = -PRE_WEEKS; state.preMoves = 0; state.topMoves = 0;
+  if (state.reg && state.reg.season === ns + 1) pushNews('📜 Letzte Saison vor dem neuen Reglement für ' + regNames(state.reg.areas) + ' – Forschung ist in der Technik noch möglich.');
   state.calendar = calendarFor(state.league.id);
   if (leaving.length) pushNews('👋 Verträge ausgelaufen: ' + leaving.join(', ') + ' ' + (leaving.length === 1 ? 'hat' : 'haben') + ' das Team verlassen.');
   if (devs.length) pushNews('🗓️ Entwicklung über den Winter: ' + devs.join(', ') + '.');
