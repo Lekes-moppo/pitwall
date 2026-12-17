@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 68;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 69;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -813,6 +813,11 @@ function joinLeague(lgId, dir) {
   state.inv.deals = state.inv.deals.filter(d => d.t === 'share');
   state.sponsors = [mkSponsor('easy'), mkSponsor('normal')]; refreshSpOffers();
   uniqueColors();
+}
+// Meister, der beim Saisonwechsel versehentlich in seiner Liga geblieben ist: Aufstieg in der Vorbereitung nachholen
+function canLateUp() {
+  const h = state.history[state.history.length - 1];
+  return !!(inPre() && h && h.season === state.season - 1 && h.playerPos === 1 && h.teamId === state.teamId && h.league === state.league.id && curTier() < 5 && state.lateUp !== state.season);
 }
 function leagueCard(lg, sel, act) {
   const ctry = [...new Set(lg.tracks.map(i => TRACKS[i].country))], off = TIER_OFF[lg.tier];
@@ -3921,13 +3926,13 @@ const R_SCREENS = {
           ${up.length ? '<div class="subcap">⬆️ Aufstieg</div>' + up.map(lg => leagueCard(lg, rv.leagueTo === lg.id, 'leaguepick')).join('') : ''}
           ${down.map(lg => leagueCard(lg, rv.leagueTo === lg.id, 'leaguepick')).join('')}
           ${side.length ? '<div class="subcap">🔀 Andere Ligen der Stufe ' + tier + '</div>' + side.map(lg => leagueCard(lg, rv.leagueTo === lg.id, 'leaguepick')).join('') : ''}
-          ${rv.releg ? '' : `<button class="btn wide ${rv.leagueTo ? '' : 'primary'}" data-act="leaguepick" data-id="">${rv.leagueTo ? '' : '✅ '}In der ${esc(LEAGUES[state.league.id].name)} bleiben</button>`}
+          ${rv.releg ? '' : `<button class="btn wide ${rv.leagueTo || (rv.promo && !rv.picked) ? '' : 'primary'}" data-act="leaguepick" data-id="">${rv.leagueTo || (rv.promo && !rv.picked) ? '' : '✅ '}In der ${esc(LEAGUES[state.league.id].name)} bleiben</button>`}
           <p class="muted small">Fahrer, Personal, Talente, Anlagen und Geld nimmst du immer mit. Bei einem Auf- oder Abstieg wird dein Auto auf das neue Reglement umgerechnet; bei einem Wechsel innerhalb der Stufe bleibt seine Stärke gleich, aber in der neuen Region kennt dich noch kaum jemand (Ruf −8).</p></section>`;
       })()}
       ${exp.length ? `<section class="card warn"><div class="cap">⚠️ Auslaufende Verträge</div><p class="small">Diese Personen verlassen dein Team, wenn du jetzt nicht verlängerst:</p>
         ${exp.map(x => `<div class="fin"><span>${esc(x.name)} <small class="muted">${isStaff(x) ? STAFF_ROLES[x.role].name : 'Fahrer'} · ${ratingOf(x)}</small></span><button class="btn sm" data-act="renew" data-id="${x.id}">✍️ Verlängern</button></div>`).join('')}</section>` : ''}
       ${standingsHTML()}
-      ${seasonReview().fired ? '' : `<button class="btn primary big wide" data-act="newseason" ${seasonReview().releg && !seasonReview().leagueTo ? 'disabled' : ''}>${seasonReview().releg && !seasonReview().leagueTo ? 'Erst neue Liga wählen' : 'Neue Saison starten ›'}</button>`}
+      ${seasonReview().fired ? '' : (() => { const rv = seasonReview(), wait = (rv.releg && !rv.leagueTo) || (rv.promo && !rv.picked); return `<button class="btn primary big wide" data-act="newseason" ${wait ? 'disabled' : ''}>${wait ? (rv.promo ? 'Erst oben Aufstieg wählen oder „Bleiben“ tippen' : 'Erst neue Liga wählen') : 'Neue Saison starten ›'}</button>`; })()}
     </main>`;
   },
 };
@@ -4057,7 +4062,7 @@ const HQ_TABS = {
         <div class="cap">🛠️ Saisonvorbereitung · noch ${-state.week} ${-state.week === 1 ? 'Woche' : 'Wochen'}</div>
         <p class="small">Keine Rennen – Zeit, den Kader fürs Jahr zusammenzustellen: Fahrer verkaufen, verleihen oder holen (jetzt wechseln sie am ehesten), Bewerbungen prüfen und Upgrades starten, die schon im ersten Rennen fertig sind.</p>
         <button class="btn big wide" data-act="preweek">⏩ Eine Woche weiter</button>
-      </section>` : '';
+      </section>${canLateUp() ? `<section class="card champ"><div class="cap">🏆 Aufstieg nachholen</div><p class="small">Du bist letzte Saison Meister geworden, aber in der ${esc(LEAGUES[state.league.id].name)} geblieben. Solange die Vorbereitung läuft, kannst du den Aufstieg noch annehmen:</p>${leaguesOfTier(curTier() + 1).map(lg => leagueCard(lg, false, 'lateup')).join('')}</section>` : ''}` : '';
     return `${minusCard()}${pre}<section class="card next">
         <div class="cap">Nächstes Rennen · ${state.round + 1}/${state.calendar.length} · ${inW > 0 ? 'in ' + inW + (inW === 1 ? ' Woche' : ' Wochen') : 'diese Woche'}</div>
         <div class="nexttop"><canvas id="miniCv" class="mini sm"></canvas><div><h2>${esc(tr.name)}</h2><div class="muted">${esc(tr.country)} · ${tr.laps} Runden · Regen ${Math.round(tr.rain * 100)} %</div></div></div>
@@ -4684,7 +4689,18 @@ const ACT = {
     ui.preview = null; show('leagues');
   },
   leaguenew(d) { ui.preview = genLeague(d.id, true); show('teams'); },
-  leaguepick(d) { const rv = seasonReview(); rv.leagueTo = d.id || null; save(); const st = $('.hqmain') ? $('.hqmain').scrollTop : 0; show('season'); const m = $('.hqmain'); if (m) m.scrollTop = st; },
+  lateup(d) {
+    if (!canLateUp() || !LEAGUES[d.id] || LEAGUES[d.id].tier !== curTier() + 1) return;
+    askConfirm('🏆 Aufsteigen?', `Wechsel in die <b>${esc(LEAGUES[d.id].name)}</b> (Stufe ${LEAGUES[d.id].tier}). Dein Auto wird aufs neue Reglement umgerechnet, du bekommst neue Gegner, einen neuen Kalender und neue Sponsoren. Fahrer, Personal, Geld und Anlagen bleiben.`, '🏆 Aufsteigen', () => {
+      state.lateUp = state.season;
+      joinLeague(d.id, 1);
+      state.board = { conf: Math.max(60, (state.board && state.board.conf) || 60), goal: boardGoal(), season: state.season };
+      pushNews('🏆 Aufgestiegen! Willkommen in der ' + LEAGUES[d.id].name + ' (Stufe ' + curTier() + '). Dein Auto wurde auf das neue Reglement umgerechnet.');
+      pushNews('🏛️ Vorstandsziel Saison ' + state.season + ': ' + goalText(state.board.goal) + '.');
+      save(); ui.tab = 'home'; show('hq'); toast('🏆 Aufgestiegen!');
+    });
+  },
+  leaguepick(d) { const rv = seasonReview(); rv.leagueTo = d.id || null; rv.picked = true; save(); const st = $('.hqmain') ? $('.hqmain').scrollTop : 0; show('season'); const m = $('.hqmain'); if (m) m.scrollTop = st; },
   owncolor(d) { ui.ownColor = d.v; document.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', b.dataset.v === d.v)); const c = $('.owncard'); if (c) c.style.setProperty('--tc', d.v); },
   owncreate() {
     const P = ui.preview; if (!P) return;
