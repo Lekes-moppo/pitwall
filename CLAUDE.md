@@ -18,8 +18,10 @@ Eigenständiger, deutschsprachiger Rennstall-Manager als installierbare Web-App.
 ## Wichtige Bausteine in game.js
 - Aktionen der Knöpfe: `data-act="name"` → `ACT.name(dataset)`.
 - Bildschirme: `R_SCREENS` (start, leagues, teams, hq, weekend, quali, race, …), Reiter der Zentrale: `HQ_TABS`. Anzeigen mit `show(name)`.
+- Safety-Car (v71): eigenes Fahrzeug `race.sc` mit Phasen wait → out (Boxengasse) → lead → in → Restart durch den Führenden (`deploySC`, `scControl`).
 - Rennen: `initRace()`, `step(dt)` (Physik, Überholen, Wetter), `lapTime(c)`, `wearRate(c)`, `aiDecide(c)`, `finishRace()` (Geld, Laune, Verletzungen, Zufallsereignisse).
 - Qualifying live: `qInit`, `qTick`, `qGo`, `qAbort`, `finishQuali`.
+- Flüssige Darstellung (v72): Rennen zeichnet mit `rDist(c)` (weich nachgeführt in `smoothVis`, Physik unverändert), Richtung/Versatz über `smoothNormal`, Tempo-Profil stetig (`profAt` linear, feines Zeitraster `geo.tcf`). Quali: schnelle Runde über `pchip`, Ausweichen als gedämpfte Feder (`qView.yo`). Test `fluessig` misst Ruckler Bild für Bild.
 - Kamera: nur Gesten (`attachCamGestures`), Werte in `ui.camFree`.
 - Ligen: Stufe 1–5, Leistungs-Verschiebung `lvlOff()`, Geld-Faktor `eco()`.
 - Saisonablauf: jede Saison (auch die erste) beginnt mit `PRE_WEEKS` Wochen Vorbereitung (`state.week` −4 … 0, `inPre()`), Wochenschritt `ACT.preweek` → `advanceWeek` → `preWeek` (Bewerbungen, Wechsel unzufriedener Ersatzfahrer). Rennen in `CAL_WEEKS`. Transferfenster: in der Vorbereitung viele Wechsel, in der Saison wenige.

@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 70;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 72;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -341,12 +341,17 @@ function trackGeo(tr) {
   for (let i = 0; i < N; i++) { inv += 1 / v[i]; tcum.push(inv); }
   for (let i = 0; i <= N; i++) tcum[i] /= inv;
   const meanInv = inv / N;
+  // feines, stetiges Zeitraster (8 Teilschritte je Punkt, Tempo linear überblendet) – kein Ruckeln in langsamen Kurven
+  const F = 8, vAt = x => { const c = x - 0.5, i0 = Math.floor(c), w = c - i0; return v[mod(i0, N)] * (1 - w) + v[mod(i0 + 1, N)] * w; };
+  let fi = 0; const tcf = [0];
+  for (let j = 0; j < N * F; j++) { fi += 1 / vAt((j + 0.5) / F); tcf.push(fi); }
+  for (let j = 0; j <= N * F; j++) tcf[j] /= fi;
   const kerb = rad.map(r => r * rs <= 10);
   let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
   for (const p of pts) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); }
   const corners = tr.pts.length;
   const straightFrac = rad.filter(r => r === Infinity).length / N;
-  return (GEO[tr.id] = { pts, v, tcum, meanInv, kerb, cw, corners, straightFrac, minX, minY, w: maxX - minX, h: maxY - minY, theme: trackTheme(tr), seed: tr.id });
+  return (GEO[tr.id] = { pts, v, tcum, tcf, meanInv, kerb, cw, corners, straightFrac, minX, minY, w: maxX - minX, h: maxY - minY, theme: trackTheme(tr), seed: tr.id });
 }
 /* ---------- Streckenumgebung: Wasser, Gebäude, Bäume, Tribüne ---------- */
 const DESERT_C = ['Arabische Halbinsel', 'VAE', 'Ägypten', 'Marokko', 'Algerien', 'Südafrika', 'Australien'];
@@ -421,11 +426,14 @@ function racingLine(G) {
   return (G.line = sm(raw.map(v => clamp(v / sc, -1, 1)), 10));
 }
 // relative Geschwindigkeit an einer Streckenposition (Durchschnitt = 1)
-function profAt(geo, frac) { return geo.v[Math.floor(mod(frac, 1) * geo.v.length) % geo.v.length] * geo.meanInv; }
+function profAt(geo, frac) {   // linear zwischen den Punkten – stetiges Tempo
+  const N = geo.v.length, c = mod(frac, 1) * N - 0.5, i0 = Math.floor(c), w = c - i0;
+  return (geo.v[mod(i0, N)] * (1 - w) + geo.v[mod(i0 + 1, N)] * w) * geo.meanInv;
+}
 // Zeitanteil einer Runde bis zu dieser Position (0..1)
 function timeFrac(geo, frac) {
-  const N = geo.v.length, f = mod(frac, 1) * N, i = Math.floor(f) % N, u = f - Math.floor(f);
-  return geo.tcum[i] + (geo.tcum[i + 1] - geo.tcum[i]) * u;
+  const T = geo.tcf, n = T.length - 1, f = mod(frac, 1) * n, i = Math.floor(f) % n, u = f - Math.floor(f);
+  return T[i] + (T[i + 1] - T[i]) * u;
 }
 function fitGeo(geo, W, H, pad) {
   const s = Math.min((W - 2 * pad) / geo.w, (H - 2 * pad) / geo.h);
@@ -461,6 +469,12 @@ function innerNormal(geo, fit, i) {
   const a = fit.map(geo.pts[(i - 2 + N) % N]), b = fit.map(geo.pts[(i + 2) % N]);
   const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
   return geo.cw ? [-dy / l, dx / l] : [dy / l, -dx / l];
+}
+// Normale zwischen zwei Streckenpunkten weich überblenden – sonst springt ein seitlicher Versatz an jedem Punkt
+function smoothNormal(geo, fit, frac) {
+  const N = geo.pts.length, x = mod(frac, 1) * N, i = Math.floor(x) % N, u = x - Math.floor(x);
+  const a = innerNormal(geo, fit, i), b = innerNormal(geo, fit, (i + 1) % N), nx = a[0] + (b[0] - a[0]) * u, ny = a[1] + (b[1] - a[1]) * u, l = Math.hypot(nx, ny) || 1;
+  return [nx / l, ny / l];
 }
 function buildTrackGfx(geo, fit, wide) {
   const N = geo.pts.length, n = innerNormal(geo, fit, 0), off = wide ? 13 : 7;
@@ -2066,16 +2080,25 @@ function qFix(id, c) {
     c.inFrom = from; c.inDur = D; c.ifa = c.ifb = c.ifc = D > 0 ? (pe - from) * tr.base / D : 1; c.laneFrom = -PIT_IN; c.il = Q_LANE; }
   return c;
 }
+// monotone kubische Interpolation (Fritsch–Carlson); e = Steigung an beiden Enden (Anschluss an Aufwärm-/Auslaufrunde)
+function pchip(xs, ys, x, e) {
+  const n = xs.length, d = [], m = [];
+  for (let i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
+  m[0] = Math.min(e, 3 * d[0]); m[n - 1] = Math.min(e, 3 * d[n - 2]);
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : 3 * (xs[i + 1] - xs[i - 1]) / ((2 * xs[i + 1] - xs[i] - xs[i - 1]) / d[i - 1] + (xs[i + 1] + xs[i] - 2 * xs[i - 1]) / d[i]);
+  let k = 0; while (k < n - 2 && x > xs[k + 1]) k++;
+  const h = xs[k + 1] - xs[k], u = (x - xs[k]) / h, u2 = u * u, u3 = u2 * u;
+  return (2 * u3 - 3 * u2 + 1) * ys[k] + (u3 - 2 * u2 + u) * h * m[k] + (-2 * u3 + 3 * u2) * ys[k + 1] + (u3 - u2) * h * m[k + 1];
+}
 // Zeitanteil der Runde, an dem das Auto gerade auf der Strecke ist (null = Boxengasse/Garage)
 function qTf(c, t) {
   const B = curTrack().base;
   if (c.st === 'out') { const e = t - c.t0 - c.lt; return e < 0 ? null : c.tf0 + qX(Math.min(e, c.D), c.D, c.fa, c.fc, 1) / B; }
   if (c.st === 'in') { const e = t - c.t0; return e >= c.inDur ? null : c.inFrom + qX(Math.max(0, e), c.inDur, c.ifa, c.ifc, c.ifb) / B; }
-  if (c.st === 'fly') {
-    const r = c.run, tl = clamp((t - c.t0) / r.lap, 0, 0.999), c1 = r.sec[0] / r.lap, c2 = (r.sec[0] + r.sec[1]) / r.lap, geo = trackGeo(curTrack());
-    const k = tl < c1 ? 0 : tl < c2 ? 1 : 2, s0 = [0, c1, c2][k], s1 = [c1, c2, 1][k], u = (tl - s0) / (s1 - s0);
-    const g0 = timeFrac(geo, k / 3), g1 = k === 2 ? 1 : timeFrac(geo, (k + 1) / 3);
-    return g0 + (g1 - g0) * u;
+  if (c.st === 'fly') {   // Sektorzeiten exakt, Tempo dazwischen glatt (monotone kubische Kurve) – kein Ruck an den Sektorgrenzen
+    const r = c.run, tl = clamp((t - c.t0) / r.lap, 0, 1), geo = trackGeo(curTrack());
+    const xs = [0, r.sec[0] / r.lap, (r.sec[0] + r.sec[1]) / r.lap, 1], ys = [0, timeFrac(geo, 1 / 3), timeFrac(geo, 2 / 3), 1];
+    return pchip(xs, ys, tl, r.lap / B);
   }
   return null;
 }
@@ -2156,7 +2179,7 @@ function finishQuali() {
 // Strecken-Ansicht im Qualifying
 let qView = null;
 function invTime(geo, tf) {   // Zeitanteil → Streckenanteil
-  const T = geo.tcum, n = T.length - 1; tf = mod(tf, 1);
+  const T = geo.tcf, n = T.length - 1; tf = mod(tf, 1);
   let lo = 0, hi = n;
   while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= tf) lo = m; else hi = m; }
   return (lo + (tf - T[lo]) / Math.max(1e-9, T[lo + 1] - T[lo])) / n;
@@ -2165,7 +2188,7 @@ function invTime(geo, tf) {   // Zeitanteil → Streckenanteil
 const Q_LANE = 14;   // Sekunden in der Boxengasse (Tempolimit)
 function qLanePt(m) {   // m = Meter relativ zur Ziellinie (negativ = davor)
   const { geo, fit } = qView, N = geo.pts.length, f = mod(m, TRACK_L) / TRACK_L;
-  const p = fit.map(geoPoint(geo, f)), n = innerNormal(geo, fit, Math.floor(f * N) % N), o = 7 * clamp(Math.min((m + PIT_IN) / 60, (PIT_OUT - m) / 60), 0, 1);
+  const u = clamp(Math.min((m + PIT_IN) / 80, (PIT_OUT - m) / 80), 0, 1), p = fit.map(geoPoint(geo, f)), n = smoothNormal(geo, fit, f), o = 7 * u * u * (3 - 2 * u);
   return [p[0] + n[0] * o, p[1] + n[1] * o];
 }
 const lerp2 = (a, b, u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
@@ -2176,21 +2199,29 @@ function qCarPos(id, c, t) {
   qFix(id, c);
   const tf = qTf(c, t);
   if (tf == null) {   // Boxengasse: konstant 80 km/h, aus der Garage heraus bzw. hinein eine Sekunde einlenken
-    if (c.st === 'out') { const lane = qLanePt(bm + (PIT_OUT - bm) * clamp(e / c.lt, 0, 1)); return e < 1 ? lerp2(box, lane, e) : lane; }
+    (qView.yo || (qView.yo = {}))[id] = { o: 0, t };   // in der Gasse kein Ausweich-Versatz – auf der Strecke baut er sich dann weich auf
+    const ease = u => { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); };
+    if (c.st === 'out') { const lane = qLanePt(bm + (PIT_OUT - bm) * clamp(e / c.lt, 0, 1)); return e < 1.5 ? lerp2(box, lane, ease(e / 1.5)) : lane; }
     const le = e - c.inDur, lane = qLanePt(c.laneFrom + (bm - c.laneFrom) * clamp(le / Math.max(0.1, c.il), 0, 1)), r = c.il - le;
-    return r < 1 ? lerp2(box, lane, clamp(r, 0, 1)) : lane;
+    return r < 1.5 ? lerp2(box, lane, ease(r / 1.5)) : lane;
   }
   const f = invTime(geo, tf), N = geo.pts.length, p = fit.map(geoPoint(geo, f));
-  if (c.st === 'fly') return p;
-  // langsame Autos machen Platz, wenn eins auf schneller Runde von hinten kommt
+  // langsame Autos machen Platz, wenn eins auf schneller Runde von hinten kommt – Versatz baut sich weich auf und ab
   let w = 0;
   for (const oid in state.weekend.quali.cars) {
     const o = state.weekend.quali.cars[oid]; if (o.st !== 'fly') continue;
     const dd = mod(tf - qTf(o, t) + 0.5, 1) - 0.5;   // > 0: der Schnelle ist hinter uns
-    if (dd > -0.006 && dd < 0.025) w = Math.max(w, dd > 0 ? clamp((0.025 - dd) / 0.01, 0, 1) : clamp((dd + 0.006) / 0.004, 0, 1));
+    if (c.st !== 'fly' && dd > -0.006 && dd < 0.025) w = Math.max(w, dd > 0 ? clamp((0.025 - dd) / 0.01, 0, 1) : clamp((dd + 0.006) / 0.004, 0, 1));
   }
-  if (!w) return p;
-  const n = innerNormal(geo, fit, Math.floor(f * N) % N), o = -5 * w * w * (3 - 2 * w);
+  const tgt = -5 * w * w * (3 - 2 * w), Y = qView.yo || (qView.yo = {}), y = Y[id], dq = y ? t - y.t : 0;
+  let o = tgt, vo = 0;
+  if (y && dq >= 0 && dq <= 3) {   // weich wie eine gedämpfte Feder: sanft anfahren und sanft ankommen
+    o = y.o; vo = y.vo || 0;
+    for (let k = 0, n = Math.ceil(dq / 0.05); k < n; k++) { const h = dq / n; vo += (4 * (tgt - o) - 4 * vo) * h; o += vo * h; }
+  }
+  Y[id] = { o, vo, t };
+  if (Math.abs(o) < 0.01) return p;
+  const n = smoothNormal(geo, fit, f);
   return [p[0] + n[0] * o, p[1] + n[1] * o];
 }
 // wie viele Sektoren der laufenden schnellen Runde schon fertig sind
@@ -2581,16 +2612,16 @@ function step(dt) {
   }
   onTrack.sort((a, b) => b.dist - a.dist);
   onTrack.forEach(c => { c.chased = false; });
-  if (R.sc.active && onTrack.length) {
-    const scPace = L / (R.tr.base * 1.45);
-    onTrack.forEach((c, i) => { c.v = i === 0 ? Math.min(c.v, scPace * profAt(G, c.dist / L)) : c.v * 0.9; });
-  }
+  if (R.sc.active && onTrack.length) scControl(onTrack, dt);
 
   // Seitenlage: Ideallinie, im Windschatten dahinter bleiben, zum Angriff ausscheren, nebeneinander beim Überholen
   const line = racingLine(G), NL = line.length;
   for (const c of active) {
-    if (c.visOff) { c.visOff *= Math.exp(-dt * 1.25); if (Math.abs(c.visOff) < 0.3) c.visOff = 0; }
-    if (c.pit || c.stall > 0) { c.lat += clamp(-c.lat, -dt, dt); continue; }
+    if (c.visOff) {   // Überholen sichtbar machen: sanft anschieben und sanft ankommen (statt Ruck am Anfang)
+      c.visT = (c.visT || 0) + dt; const u = clamp(c.visT / (c.visD || 2), 0, 1);
+      c.visOff = (c.visO0 || 0) * (1 - u * u * (3 - 2 * u)); if (u >= 1) c.visOff = 0;
+    }
+    if (c.pit || c.stall > 0) { c.lat += clamp(-c.lat, -dt, dt); c.latV = 0; continue; }
     const i = Math.floor(mod(c.dist, L) / L * NL) % NL, a = c._ahead, g = c._gap;
     let tgt = line[(i + 6) % NL] * 0.8;
     if (c.passT > 0) { c.passT -= dt; tgt = c.passSide * 0.9; }
@@ -2599,7 +2630,8 @@ function step(dt) {
       if (attack) tgt = a.lat > 0.12 ? -0.85 : a.lat < -0.12 ? 0.85 : (line[(i + 25) % NL] >= 0 ? 0.85 : -0.85);   // Innenbahn der nächsten Kurve
       else tgt = a.lat * 0.85 + tgt * 0.15;   // im Windschatten auf derselben Linie
     }
-    c.lat += clamp(tgt - c.lat, -0.85 * dt, 0.85 * dt);
+    // Spurwechsel weich: Seitentempo baut sich auf und ab (höchstens 0,85 Spurbreiten pro Sekunde)
+    c.latV = (c.latV || 0) + (clamp((tgt - c.lat) * 2.5, -0.85, 0.85) - (c.latV || 0)) * (1 - Math.exp(-dt / 0.25)); c.lat += c.latV * dt;
   }
 
   // Zweikämpfe
@@ -2755,7 +2787,8 @@ function isLeader(c) { return !race.cars.some(o => o !== c && !o.dnf && o.dist >
 
 // Überholen wird sichtbar: der Angreifer zieht seitlich vorbei, der Überholte weicht zur anderen Seite
 function passVisual(c, ahead, gap) {
-  c.visOff = (c.visOff || 0) - (gap + 2);
+  c.visOff = (c.visOff || 0) - (gap + 2); c.visO0 = c.visOff; c.visT = 0; c.visD = clamp(Math.abs(c.visOff) / 10, 1.6, 3.5);
+  if (c.rd != null) c.rd += gap + 2;   // geglättete Anzeige springt mit – der Versatz visOff blendet den Sprung aus
   c.passSide = Math.abs(c.lat) > 0.25 ? Math.sign(c.lat) : (ahead.lat >= 0 ? -1 : 1);
   c.passT = 2.2; ahead.passSide = -c.passSide; ahead.passT = 1.4;
 }
@@ -2869,7 +2902,6 @@ function crossLine(c) {
     return;
   }
   if (!neutral() && isLeader(c) && c.lap > 1 && Math.random() < 0.003) deployVSC('Trümmerteile auf der Strecke');
-  if (R.sc.active && c.lap >= R.sc.endLap && isLeader(c)) { R.sc.active = false; log('🟢 Safety-Car rein – Rennen frei!', 'sc'); }
   if (c.dtPen && !c.pit && !neutral()) { c.dtPen = false; c.stall += rand(15, 18); log('🚩 ' + lastName(c.d.name) + ': Durchfahrt abgesessen', c.isP ? 'bad' : ''); }
   c.evAt = rand(0.1, 0.9); c.evDone = false;   // Zwischenfälle passieren irgendwo auf der Runde – nicht an der Box
   if (!c.isP || c.auto) { c.mode = aiMode(c); c.engine = aiEngine(c); }
@@ -2941,8 +2973,52 @@ function deploySC() {
   const R = race;
   if (R.sc.active || R.chequered) return;
   if (R.vsc.active) { R.vsc.active = false; }
-  R.sc.active = true; R.sc.endLap = leaderLap() + randi(2, 3);
+  R.sc = { active: true, ph: 'wait', t0: R.time, rel: 0, v: 0 };
   log('🟡 SAFETY-CAR – Box-Chance!', 'sc');
+}
+// Safety-Car wie in echt: wartet an der Box, fährt so heraus, dass es vor dem Führenden landet, führt das Feld,
+// biegt am Ende in die Box ab – dann bummelt der Führende weiter und bestimmt selbst den Restart.
+// Phasen: wait (Gelb, alle langsamer) → out (Boxengasse) → lead → in (zurück in die Box) → Restart
+function scControl(onTrack, dt) {
+  const R = race, S = R.sc, G = R.geo, L = R.L, lead = onTrack[0];
+  if (R.chequered) { R.sc = { active: false }; return; }
+  if (!S.ph) { S.ph = 'lead'; S.rel = mod(lead.dist + 80, L); S.v = 0; S.endLap = lead.lap + 1; }   // ältere Rennstände
+  const scV = at => L / (R.tr.base * 1.45) * profAt(G, mod(at, L) / L);
+  const gapTo = c => mod(S.rel - c.dist, L);   // Meter vom Auto bis zum Safety-Car
+  const tSC = PIT_OUT / PIT_V;                 // so lange braucht das SC durch die Boxengasse
+  if (S.ph === 'wait' || S.ph === 'out') {
+    onTrack.forEach(c => { c.v *= 0.68; });   // Gelbphase: alle fahren langsam, kein Überholen
+    if (S.ph === 'wait') {
+      const rl = relPos(lead.dist); let seg = timeFrac(G, PIT_OUT / L) - timeFrac(G, rl / L); if (seg < 0) seg += 1;
+      const tLead = seg * L / Math.max(lead.pace * 0.68, 10);   // Ankunft des Führenden an der Boxenausfahrt (nach Streckenprofil)
+      if (R.time - S.t0 > 3 && rl < 0 && tLead <= tSC + 0.8 && tLead >= tSC - 1.2) { S.ph = 'out'; S.rel = 0; S.v = PIT_V; log('🚨 Safety-Car verlässt die Box', 'sc'); }
+    } else {
+      S.v = PIT_V; S.rel = mod(S.rel + S.v * dt, L);
+      if (relPos(S.rel) >= PIT_OUT) {
+        if (gapTo(lead) > L * 0.6) { S.rel = mod(lead.dist + 40, L); S.snap = true; }   // Führender war doch schneller – SC setzt sich knapp davor
+        S.ph = 'lead'; S.endLap = lead.lap + randi(1, 2);
+        log('🟡 SC vor ' + lastName(lead.d.name) + ' – Feld schließt auf', 'sc');
+      }
+    }
+    return;
+  }
+  if (S.ph === 'lead') {
+    S.v = Math.min(scV(S.rel), S.v + 12 * dt); S.rel = mod(S.rel + S.v * dt, L);
+    const g = gapTo(lead);
+    if (g > 150) lead.v *= 0.75; else lead.v = Math.max(5, Math.min(lead.v, S.v + (g - 50) * 0.3));
+    onTrack.forEach((c, i) => { if (i) c.v *= 0.9; });
+    if (!S.last && (lead.lap >= S.endLap || lead.lap >= R.total - 1)) { S.last = true; log('🟡 SC kommt am Ende der Runde rein', 'sc'); }
+    const r = relPos(S.rel);
+    if (S.last && r >= -PIT_IN && r < -PIT_IN + 120) { S.ph = 'in'; S.rp = Math.max(-rand(40, 160), relPos(lead.dist) + rand(110, 160)); }   // Restart-Punkt: ein Stück weiter, kurz vor der Linie
+    return;
+  }
+  // in: SC fährt durch die Boxengasse ab; der Führende hält das Tempo niedrig und gibt am Restart-Punkt Gas
+  if (S.ph === 'in') { S.v = PIT_V; S.rel = mod(S.rel + S.v * dt, L); if (relPos(S.rel) >= -40) S.ph = 'gone'; }
+  if (!S.go) {
+    const rl = relPos(lead.dist);
+    if (rl >= S.rp && rl < 0) { S.go = true; S.goLap = lead.lap; log('🟢 Restart – ' + lastName(lead.d.name) + ' gibt Gas!', 'sc'); }
+    else { lead.v = Math.min(lead.v, scV(lead.dist) * 0.8); onTrack.forEach((c, i) => { if (i) c.v *= 0.9; }); }
+  } else if (lead.lap > S.goLap) { R.sc = { active: false }; log('🟢 Rennen frei – Überholen erlaubt!', 'sc'); }
 }
 function deployVSC(reason) {
   const R = race;
@@ -3334,7 +3410,9 @@ function frame(t) {
   }
   if (!race.paused && !race.done && !(Lt && Lt.t < Lt.out)) {
     let simDt = realDt * SPEEDS[race.speedIdx];
+    const sd = simDt;
     while (simDt > 1e-6 && !race.done) { const h = Math.min(0.1, simDt); step(h); simDt -= h; }
+    smoothVis(sd);
   }
   drawRace();
   raceView.uiT += realDt;
@@ -3343,18 +3421,28 @@ function frame(t) {
 }
 
 // Position + Fahrtrichtung eines Autos auf dem Bildschirm (inkl. Boxengasse)
+// Darstellung: gezeichnet wird mit weich nachgeführtem Tempo (Physik bleibt unverändert) – kein Zittern im Pulk, kein Ruck bei SC/VSC
+const rDist = c => (c.rd != null ? c.rd : c.dist) + (c.visOff || 0);
+function smoothVis(dt) {
+  if (!(dt > 0)) return;
+  const n = Math.ceil(dt / 0.05), h = dt / n;
+  for (const c of race.cars) {
+    if (c.rd == null || c.dnf || c.finished || Math.abs(c.dist - c.rd) > 80) { c.rd = c.dist; c.rv = c.v || 0; continue; }
+    for (let k = 0; k < n; k++) { c.rv += (c.v - c.rv) * (1 - Math.exp(-h / 0.3)); c.rd += (c.rv + (c.dist - c.rd) * 2.5) * h; }
+  }
+}
 function poseAt(dist, inPit) {
   const { geo, fit } = raceView, L = race.L, N = geo.pts.length;
   const f = mod(dist, L) / L;
-  const p = fit.map(geoPoint(geo, f)), q = fit.map(geoPoint(geo, f + 0.0015));
+  const p = fit.map(geoPoint(geo, f)), n = smoothNormal(geo, fit, f);
   let x = p[0], y = p[1];
   if (inPit) {
-    const rel = relPos(dist);
-    const off = 13 * clamp(Math.min((rel + PIT_IN) / 60, (PIT_OUT - rel) / 60), 0, 1);
-    const n = innerNormal(geo, fit, Math.floor(f * N) % N);
+    const rel = relPos(dist), u = clamp(Math.min((rel + PIT_IN) / 80, (PIT_OUT - rel) / 80), 0, 1);
+    const off = 13 * u * u * (3 - 2 * u);
     x += n[0] * off; y += n[1] * off;
   }
-  return { x, y, a: Math.atan2(q[1] - p[1], q[0] - p[0]) };
+  const tx = geo.cw ? n[1] : -n[1], ty = geo.cw ? -n[0] : n[0];   // Fahrtrichtung aus der weich überblendeten Normale
+  return { x, y, a: Math.atan2(ty, tx) };
 }
 
 function drawRace() {
@@ -3366,7 +3454,7 @@ function drawRace() {
   let z = 1;
   const fc = ui.follow >= 0 ? pcs()[ui.follow] : null;
   if (fc && running(fc)) {
-    const pose = poseAt(fc.dist + (fc.visOff || 0), !!fc.pit);
+    const pose = poseAt(rDist(fc), !!fc.pit);
     if (!v.cam) v.cam = { x: pose.x, y: pose.y };
     v.cam.x += (pose.x - v.cam.x) * 0.3; v.cam.y += (pose.y - v.cam.y) * 0.3;
     const G = camFree(); z = 2.2 * G.zm;
@@ -3393,11 +3481,11 @@ function drawRace() {
   // Autos – dicht hintereinander fahrende Autos leicht versetzt (wie im Zweikampf)
   const cars = R.cars.filter(running), LATW = 3.6, wetSpray = R.wet > 0.3, labels = [];
   let pIdx = 0;
-  cars.filter(c => c.isP).forEach(c => { const ps = poseAt(c.dist + (c.visOff || 0), !!c.pit); labels.push([ps.x + 8 / (z > 1 ? z : 1), ps.y]); });
+  cars.filter(c => c.isP).forEach(c => { const ps = poseAt(rDist(c), !!c.pit); labels.push([ps.x + 8 / (z > 1 ? z : 1), ps.y]); });
   for (const pass of [false, true]) {
     for (const c of cars) {
       if (c.isP !== pass) continue;
-      const ps = poseAt(c.dist + (c.visOff || 0), !!c.pit), s = c.isP ? 1.3 : 1, lo = c.pit ? 0 : (c.lat || 0) * LATW;
+      const ps = poseAt(rDist(c), !!c.pit), s = c.isP ? 1.3 : 1, lo = c.pit ? 0 : (c.lat || 0) * LATW;
       if (lo) { ps.x += -Math.sin(ps.a) * lo; ps.y += Math.cos(ps.a) * lo; }
       if (wetSpray && !c.pit && c.v > 20) {   // Gischt bei Nässe
         const l = (5 + R.wet * 9) * Math.min(1, c.v / 60);
@@ -3426,15 +3514,14 @@ function drawRace() {
   }
   drawRain(ctx, dpr, W, H, R);
   // Safety-Car
-  if (R.sc.active) {
-    let lead = null;
-    for (const c of cars) if (!c.pit && (!lead || c.dist > lead.dist)) lead = c;
-    if (lead) {
-      const ps = poseAt(lead.dist + 80, false);
-      ctx.save(); ctx.translate(ps.x, ps.y); ctx.rotate(ps.a);
-      roundRectPath(ctx, -6, -3, 12, 6, 2); ctx.fillStyle = '#ffb300'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
-      ctx.restore();
-    }
+  const S = R.sc;
+  if (S.active && (S.ph === 'out' || S.ph === 'lead' || S.ph === 'in')) {
+    const ps = poseAt(S.rel, S.ph !== 'lead');
+    ctx.save(); ctx.translate(ps.x, ps.y); ctx.rotate(ps.a);
+    roundRectPath(ctx, -6, -3, 12, 6, 2); ctx.fillStyle = '#ffb300'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = Math.floor(R.time * 3) % 2 ? '#ff6d00' : '#fff3c4'; ctx.fillRect(-1.5, -2.6, 3, 5.2);   // Blinklicht
+    ctx.restore();
+    uprightText(ctx, dpr, 'SC', ps.x, ps.y, 8, -8, 10, '#ffb300');
   }
 }
 
@@ -3573,7 +3660,7 @@ function updateRaceUI() {
   const scb = $('#scBanner');
   scb.classList.toggle('hidden', !neutral());
   scb.classList.toggle('vsc', R.vsc.active);
-  scb.textContent = R.sc.active ? 'SAFETY-CAR' : R.vsc.active ? (R.vsc.ending ? 'VSC ENDET' : 'VIRTUAL SAFETY CAR') : '';
+  scb.textContent = R.sc.active ? (R.sc.go ? 'RESTART' : R.sc.last || R.sc.ph === 'in' || R.sc.ph === 'gone' ? 'SC KOMMT REIN' : 'SAFETY-CAR') : R.vsc.active ? (R.vsc.ending ? 'VSC ENDET' : 'VIRTUAL SAFETY CAR') : '';
   document.querySelectorAll('[data-act="speed"]').forEach(b => b.classList.toggle('on', +b.dataset.v === R.speedIdx && !R.paused));
   $('#pauseBtn').textContent = R.paused ? '▶' : '⏸';
   $('#pauseBtn').classList.toggle('on', R.paused);
