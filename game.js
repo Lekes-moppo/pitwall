@@ -4,7 +4,7 @@
    ========================================================= */
 
 const SAVE_KEY = 'pitwall-save-v1';
-const VERSION = 69;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
+const VERSION = 70;   // gleich wie CACHE in sw.js – wird im Startbildschirm angezeigt
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 const M = 1e6;
 const SPEEDS = [3, 6, 12, 24, 48];
@@ -562,7 +562,7 @@ const TEAM_FAC = {
   kestrel: [2, 2, 2, 1], halcyon: [2, 1, 2, 1], falcone: [1, 2, 1, 0], brightwater: [1, 1, 1, 0], tundra: [1, 1, 1, 0],
 };
 const facOf = t => { const f = TEAM_FAC[t.id] || (t.start && t.start.fac) || [1, 1, 1, 1]; return { factory: f[0], lab: f[1], wind: f[2], academy: f[3] }; };
-const ACAD_CAP = [0, 2, 3, 3, 4, 5];
+const ACAD_CAP = [0, 3, 4, 4, 5, 6];
 const academyCap = lvl => ACAD_CAP[Math.min(FAC_MAX, lvl)];
 const facLvl = k => k === 'academy' ? state.academy.level : state.fac[k];
 const factorySlots = () => 3 + (facLvl('factory') >= 3 ? 1 : 0) + (facLvl('factory') >= 5 ? 1 : 0);
@@ -892,6 +892,13 @@ const teamIdx = id => state.teams.findIndex(t => t.id === id);
 const curTrack = () => TRACKS[state.calendar[state.round].track];
 const raceSeats = teamId => state.drivers.filter(d => d.teamId === teamId && d.role === 'race').sort((a, b) => (a.seat || 0) - (b.seat || 0));
 const reserveOf = teamId => state.drivers.find(d => d.teamId === teamId && d.role === 'reserve');
+// Kader: Fahrer mit Vertrag, die (gerade) weder Stamm- noch Ersatzfahrer sind – fahren nicht, kosten aber volles Gehalt
+const squadOf = teamId => state.drivers.filter(d => d.teamId === teamId && d.role === 'squad' && !d.loan).sort((a, b) => drvOvr(b) - drvOvr(a));
+function toSquad(p) { p.role = 'squad'; p.seat = undefined; }
+const myLoanCtr = x => x.loan && (x.loan.from || state.teamId) === state.teamId ? (x.loan.contract || 0) : x.contract;   // eigener Vertrag, auch während einer Leihe
+// Akademie-Gehalt pro Rennen: bessere Talente (nach Schätzung) kosten mehr
+const juniorCost = j => round01(0.1 * M * eco() * RF * clamp(0.5 + (estPot(j) - 75) * 0.06, 0.5, 2.2));
+const acadCost = () => juniors().reduce((a, j) => a + juniorCost(j), 0);
 const staffOf = (teamId, role, slot) => state.staff.find(x => x.teamId === teamId && x.role === role && (role !== 'eng' || x.slot === (slot || 0)));
 const staffR = (teamId, role, slot) => { const x = staffOf(teamId, role, slot); return x ? x.rating - moodPenStaff(x) : 45; };
 const freeSeat = () => { const s = raceSeats(state.teamId); const f = [0, 1].find(n => !s.some(d => (d.seat || 0) === n)); return f == null ? null : f; };
@@ -899,9 +906,11 @@ const juniors = () => state.drivers.filter(d => d.teamId === state.teamId && d.r
 // Wer fährt am Wochenende? Verletzte Stammfahrer werden vom Ersatzfahrer vertreten.
 function lineup(teamId) {
   const res = reserveOf(teamId), sub = state.drivers.find(x => x.role === 'standin' && x.teamId === teamId);
+  const sq = squadOf(teamId).filter(x => !x.injured);
   let resUsed = false;
   return raceSeats(teamId).map(d => {
     if (d.injured > 0 && res && !res.injured && !resUsed) { resUsed = true; return res; }
+    if (d.injured > 0 && sq.length) return sq.shift();
     if (d.injured > 0 && sub) return sub;
     return d;
   });
@@ -917,7 +926,7 @@ function aiSeatOrder(teamId) {
 }
 const aiSeatAll = () => aiTeams().forEach(t => aiSeatOrder(t.id));
 // Notfahrer: springt ein, wenn ein Stammfahrer ausfällt und kein (gesunder) Ersatzfahrer da ist – schwach und teuer, nur für ein Rennen
-const hasSub = teamId => { const r = reserveOf(teamId); return !!(r && !r.injured); };
+const hasSub = teamId => { const r = reserveOf(teamId); return !!(r && !r.injured) || squadOf(teamId).some(x => !x.injured); };
 function releaseStandIns() {
   state.drivers.filter(x => x.role === 'standin').forEach(x => { x.role = 'free'; x.teamId = null; x.seat = undefined; x.subFee = 0; });
 }
@@ -946,7 +955,7 @@ const teamStandings = () => state.teams.slice().sort((a, b) => (b.pts - a.pts) |
 const roundKey = () => state.season + '-' + state.round;
 // Sterne relativ zur Liga: Aufrufer ziehen lvlOff() ab, damit auch in Liga 1 die Besten 5 Sterne haben
 const stars = (v, lo, step) => { const n = Math.round(clamp((v - lo) / step, 0, 5)); return '★'.repeat(n) + '☆'.repeat(5 - n); };
-const payroll = () => state.drivers.filter(d => d.teamId === state.teamId && (d.role === 'race' || d.role === 'reserve')).reduce((s, d) => s + d.salary, 0)
+const payroll = () => state.drivers.filter(d => d.teamId === state.teamId && (d.role === 'race' || d.role === 'reserve' || d.role === 'squad')).reduce((s, d) => s + d.salary, 0)
   + state.staff.filter(x => x.teamId === state.teamId).reduce((s, x) => s + x.salary, 0);
 
 function newGame(teamId, lgId) {
@@ -966,6 +975,7 @@ function newGame(teamId, lgId) {
   for (let i = 0; i < 3; i++) state.scouting.reports.push(mkProspect('eu', staffR(teamId, 'scout')));
   uniqueColors();   // jede Teamfarbe nur einmal in der Liga
   state.week = -PRE_WEEKS; state.preMoves = 0;   // auch die erste Saison beginnt mit der Vorbereitung
+  state.scouting.arrive = -PRE_WEEKS;   // der Scout arbeitet schon in der Vorbereitung
   state.reg = regNew(randi(3, 4), 1);   // erstes neues Reglement nach 2–3 Saisons – Forschung ab sofort möglich
   save();
 }
@@ -1026,7 +1036,7 @@ function prefDelta(x, years) {
 const wantsToStay = x => !!(x && x.teamId && x.teamId !== state.teamId && !x.ext && moodOf(x) >= 80);
 function chanceOf(x, ratio, years, renew, later) {
   let p = 0.55 + (ratio - 1) * 2.2;
-  if (renew) p += 0.2;
+  if (renew) p += 0.2 - Math.max(0, 50 - moodOf(x)) * 0.012;
   else if (x.teamId && x.teamId !== state.teamId) { const m = moodOf(x); p += m >= 60 ? -(m - 60) * 0.012 : (60 - m) * 0.008; if (!isStaff(x) && !x.ext && !inPre() && !isApp(x) && !later) p -= 0.3; }
   if (!renew && isApp(x)) p += 0.25;
   else if (x.teamId) p -= Math.max(0, attractiveness(x.teamId) - attractiveness(state.teamId)) * 0.02;
@@ -1053,13 +1063,19 @@ function fillVacancies(teamId, notes) {
     if (raceSeats(teamId).some(d => d.seat === s)) continue;
     const res = reserveOf(teamId);
     if (res) { res.role = 'race'; res.seat = s; if (notes) notes.push('⬆️ ' + res.name + ' rückt ins Stammcockpit auf.'); continue; }
+    const sq = squadOf(teamId).find(x => !x.injured) || squadOf(teamId)[0];
+    if (sq) { sq.role = 'race'; sq.seat = s; if (notes) notes.push('⬆️ ' + sq.name + ' rückt aus dem Kader ins Stammcockpit.'); continue; }
     const pool = freeDrivers().sort((a, b) => isPlayer ? a.salary - b.salary : drvOvr(b) - drvOvr(a));
     const f = pool[0] || mkFreeDriver();
     if (!pool.length) state.drivers.push(f);
     assignTo(f, teamId, 'race', s, ctr);
     if (notes) notes.push('✍️ Notlösung: ' + f.name + ' wurde für ein Cockpit verpflichtet (' + fmtMoney(f.salary) + '/Jahr).');
   }
-  if (isPlayer) return;
+  if (isPlayer) {
+    const sq = squadOf(teamId)[0];
+    if (!reserveOf(teamId) && sq) { sq.role = 'reserve'; if (notes) notes.push('🧑‍🚀 ' + sq.name + ' rückt aus dem Kader auf den Ersatzplatz.'); }
+    return;
+  }
   if (!reserveOf(teamId)) {
     const pool = freeDrivers().sort((a, b) => (b.pot - a.pot));
     const f = pool[0] || mkFreeDriver(); if (!pool.length) state.drivers.push(f);
@@ -1085,15 +1101,16 @@ const youthF = d => clamp((27 - d.age) / 8, 0.15, 1);
 function valueOf(d, pot) {
   const pt = pot != null ? pot : d.pot, o = drvOvr(d);
   let v = (0.2 + Math.pow(Math.max(0, pt - 75), 1.6) * 0.09 * youthF(d) + Math.pow(Math.max(0, o - 66), 2) * 0.03) * M;
-  if ((d.role === 'race' || d.role === 'reserve') && d.teamId) v = Math.max(v, fairSalary(d) * (0.6 + yearsLeft(d) * 0.9) * 1.2);
+  if ((d.role === 'race' || d.role === 'reserve' || d.role === 'squad') && d.teamId) v = Math.max(v, fairSalary(d) * (0.6 + yearsLeft(d) * 0.9) * 1.2);
+  if (d.teamId === state.teamId && d.role !== 'junior' && moodOf(d) < 35) v *= 0.85;   // will weg – das wissen auch die anderen Teams
   return round01(v * Math.sqrt(eco()));
 }
 const estPot = d => d.est ? (d.est.lo + d.est.hi) / 2 : d.pot;
 const myValue = d => valueOf(d, d.role === 'junior' ? estPot(d) : d.pot);   // du kennst nur die Schätzung
-const sellable = () => state.drivers.filter(d => d.teamId === state.teamId && ['junior', 'reserve', 'race'].includes(d.role) && !d.loan);
+const sellable = () => state.drivers.filter(d => d.teamId === state.teamId && ['junior', 'reserve', 'race', 'squad'].includes(d.role) && !d.loan);
 const loaned = () => state.drivers.filter(d => d.loan);
 const myLoans = () => loaned().filter(d => (d.loan.from || state.teamId) === state.teamId);
-const roleName = d => d.role === 'junior' ? 'Akademie' : d.role === 'reserve' ? fm(d, 'Ersatzfahrer', 'Ersatzfahrerin') : fm(d, 'Stammfahrer', 'Stammfahrerin');
+const roleName = d => d.role === 'junior' ? 'Akademie' : d.role === 'squad' ? fm(d, 'Kaderfahrer', 'Kaderfahrerin') : d.role === 'reserve' ? fm(d, 'Ersatzfahrer', 'Ersatzfahrerin') : fm(d, 'Stammfahrer', 'Stammfahrerin');
 const staffTitle = x => isFem(x) ? STAFF_ROLES[x.role].fname : STAFF_ROLES[x.role].name;
 // Fahrer aus anderen Ligen (Nachbarstufen). Die Auswahl wechselt alle 4 Rennen.
 const otherLeagues = t => Object.keys(LEAGUES).filter(id => LEAGUES[id].tier === t && id !== state.league.id);
@@ -1199,12 +1216,12 @@ function offerWeek(wk) {
   sellable().forEach(d => {
     if (state.offers.some(o => o.pid === d.id) || d.listed != null) return;
     const p = (d.role === 'junior' ? 0.012 + Math.max(0, d.pot - 82) * 0.004
-      : 0.004 + Math.max(0, drvOvr(d) - 80 - lvlOff()) * 0.0015 + (d.age <= 24 ? Math.max(0, d.pot - 85) * 0.002 : 0)) * 26 / SEASON_WEEKS;
+      : 0.004 + Math.max(0, drvOvr(d) - 80 - lvlOff()) * 0.0015 + (d.age <= 24 ? Math.max(0, d.pot - 85) * 0.002 : 0)) * 26 / SEASON_WEEKS * (d.role !== 'junior' && moodOf(d) < 35 ? 2.5 : 1);
     const win = inPre() ? 2.5 : 0.3;   // Transferfenster: vor der Saison viel, während der Saison wenig
     const rel = drvOvr(d) - lvlOff(), pExt = win * (curTier() < 5 ? (d.role === 'junior' ? (d.pot >= 88 ? 0.004 : 0) : rel >= 80 ? 0.004 + (rel - 80) * 0.0015 : 0) * 26 / SEASON_WEEKS : 0);
     if (Math.random() < pExt) { const o = mkExtOffer(d); if (o) pushNews('📨 ' + offerTeam(o).name + ' aus der höheren Liga bietet ' + fmtMoney(o.fee) + ' für ' + d.name + '!', wk); }
     else if (Math.random() < p * win) { const o = mkOffer(d, 'buy', pickBuyer(d)); pushNews('📨 ' + team(o.team).name + ' bietet ' + fmtMoney(o.fee) + ' für ' + d.name + '.', wk); }
-    else if (((d.role === 'junior' && d.age >= 16) || d.role === 'reserve') && Math.random() < (inPre() ? 0.12 : 0.025)) { const o = mkOffer(d, 'loan', pick(loanTeams()).id); pushNews('🔁 ' + team(o.team).name + ' möchte ' + d.name + ' ausleihen.', wk); }
+    else if (((d.role === 'junior' && d.age >= 16) || d.role === 'reserve' || d.role === 'squad') && Math.random() < (inPre() ? 0.12 : 0.025)) { const o = mkOffer(d, 'loan', pick(loanTeams()).id); pushNews('🔁 ' + team(o.team).name + ' möchte ' + d.name + ' ausleihen.', wk); }
   });
 }
 // Fahrer wechselt zu einem KI-Team. Wer dort verdrängt wird, geht (swapBack) zum alten Team oder wird frei.
@@ -1356,12 +1373,29 @@ function ensureMgmt() {
   // Einmalige Neuordnung: aufgeblähte Werte älterer Spielstände werden zur nächsten Saison neu eingestuft (Reihenfolge bleibt)
   if (!state.carFix1) { state.carFix1 = true; if (carsInflated()) { state.carReset = true; pushNews('📜 Große Reglement-Reform zur nächsten Saison: Alle Autowerte werden neu eingestuft – wie zu Spielbeginn, aber die Reihenfolge und die Abstände bleiben.'); } }
   if (!state.weekend) releaseStandIns();
+  if (!state.kader1) { state.kader1 = true; fixLineups(); }
   uniqueColors();
   fixDupNames();
   if (!state.league) state.league = { id: 'world', tier: 5 };
   if (state.makers === undefined) state.makers = null;
   initTeamsMgmt();
   if (!state.board) initPlayerMgmt(false);
+}
+// v70: doppelte Ersatzfahrer (Leih-Fehler) bzw. überzählige Stammfahrer → Kader; bei KI-Teams werden überzählige frei
+function fixLineups() {
+  state.teams.forEach(t => {
+    const mine = t.id === state.teamId, moved = [];
+    const rs = state.drivers.filter(d => d.teamId === t.id && d.role === 'reserve' && !d.loan).sort((a, b) => drvOvr(b) - drvOvr(a));
+    rs.slice(1).forEach(d => { if (mine) { toSquad(d); moved.push(d.name); } else releasePerson(d); });
+    const used = {};
+    raceSeats(t.id).filter(d => !d.loan).sort((a, b) => drvOvr(b) - drvOvr(a)).forEach(d => {
+      const s = d.seat === 1 ? 1 : 0;
+      if (!used[s]) { used[s] = 1; d.seat = s; }
+      else if (!used[1 - s]) { used[1 - s] = 1; d.seat = 1 - s; }
+      else if (mine) { toSquad(d); moved.push(d.name); } else releasePerson(d);
+    });
+    if (moved.length) pushNews('📋 Neu: dein Kader. ' + moved.join(', ') + (moved.length === 1 ? ' ist' : ' sind') + ' jetzt im Kader – du kannst im Reiter Team tauschen, verkaufen oder verleihen.');
+  });
 }
 function applyLegacy() {
   const L = state.legacy, pT = playerTeam();
@@ -1540,6 +1574,7 @@ function seasonEndMgmt(ts) {
 }
 function switchTeam(id) {
   const old = playerTeam(), nt = team(id);
+  state.drivers.filter(d => d.teamId === old.id && d.role === 'squad').forEach(releasePerson);   // KI-Teams haben keinen Kader
   old.fac = { factory: state.fac.factory, lab: state.fac.lab, wind: state.fac.wind, academy: state.academy.level };
   const f = nt.fac || facOf(nt);
   state.teamId = id;
@@ -1631,7 +1666,7 @@ function forecastNet() {
   let v = round01(pT.sponsor * BASE_SP) + tvMoney() + state.sponsors.reduce((a, sp) => a + sp.base + (sp.g.t === 'season' ? 0 : sp.bonus * 0.4), 0);
   v -= engFee(pT); v += round01(customersOf(pT.id).reduce((a, t) => a + engFee(t), 0) * 0.5);
   v -= round01(state.debt * 0.012 * RF); v -= state.inv.deals.filter(d => d.t === 'share').length * round01(pT.sponsor * 0.06);
-  v -= payroll() / RACES; v -= Mx(0.6) * RF; v -= facUpkeep(); v -= juniors().length * Mx(0.1) * RF;
+  v -= payroll() / RACES; v -= Mx(0.6) * RF; v -= facUpkeep(); v -= acadCost();
   v += EXP_PTS[e - 1] * PRIZE_PT * M * eco() * RF;
   const nC = state.teams.length * 2; v += placeMoney(Math.min(nC, 2 * e - 1), nC) + placeMoney(Math.min(nC, 2 * e), nC);
   return round01(v);
@@ -1670,18 +1705,24 @@ function estRange(pot, scoutR, width) {
   const c = pot + randn() * w / 4;
   return { lo: Math.round(Math.min(pot, c - w / 2)), hi: Math.round(Math.max(pot, Math.min(99, c + w / 2))), w };
 }
-function mkProspect(region, scoutR) {
+// Juwelen (Potenzial 88+): pro Saison nur wenige – in höheren Ligen etwas mehr
+const JEWEL_EXP = [0, 1.3, 1.6, 2, 2.4, 2.8], JEWEL_CAP = [0, 2, 2, 3, 3, 4];
+function jewelLeft() {
+  const sc = state.scouting; if (!sc.jw || sc.jw.s !== state.season) sc.jw = { s: state.season, n: 0 };
+  return JEWEL_CAP[curTier()] - sc.jw.n;
+}
+function mkProspect(region, scoutR, jewel) {
   const n = genName(region);
-  // je besser Chefscout und Akademie, desto häufiger echte Juwelen – sonst sind Top-Talente selten
+  // je besser Chefscout und Akademie, desto mehr ordentliche Talente (75–87) – echte Juwelen gibt es nur über den Juwel-Wurf
   const acad = state && state.academy ? state.academy.level : 0;
-  const k = clamp(3.2 - ((scoutR || 45) - 50) / 30 - acad * 0.15, 1.2, 3.5);
+  const k = clamp(3.0 - ((scoutR || 45) - 50) / 30 - acad * 0.15, 1.0, 3.5);
   // Startwerte passend zur Liga (in Liga 1 also deutlich niedriger) – das Potenzial bleibt auf Weltniveau: Talente können bis ganz nach oben wachsen
   const off = state && state.league ? Math.round(lvlOff() * 0.75) : 0;
   const pace = randi(58, 70) + off;
-  const pot = Math.round(clamp(60 + Math.pow(Math.random(), k) * 37, pace + 3, 97));
+  const pot = jewel ? Math.round(88 + Math.pow(Math.random(), 1.5) * 9) : Math.round(clamp(58 + Math.pow(Math.random(), k) * 29, pace + 3, 87));
   const p = { id: uid('p'), name: n.name, nat: n.nat, region, age: randi(15, 17), pace, cons: randi(55, 70) + off, tyre: randi(55, 70) + off, pot, watched: '' };
   p.est = estRange(pot, scoutR);
-  p.fee = round01((0.2 + Math.max(0, (p.est.lo + p.est.hi) / 2 - 75) * 0.04) * M * eco());
+  p.fee = round01((0.2 + Math.pow(Math.max(0, (p.est.lo + p.est.hi) / 2 - 75), 1.6) * 0.045) * M * eco());
   return p;
 }
 // Der Scout sucht Woche für Woche. Nach einem Regionswechsel braucht er erst Anreise und Einarbeitung.
@@ -1693,7 +1734,11 @@ function scoutWeek(wk) {
   sc.fresh = false;
   if (Math.random() < 0.3 + (r >= 70 ? 0.2 : 0) + (r >= 85 ? 0.2 : 0)) n++;
   if (!n) return;
-  for (let i = 0; i < n; i++) { const pr = mkProspect(sc.region, r); pr.found = wk; sc.reports.unshift(pr); }
+  for (let i = 0; i < n; i++) {
+    const jw = jewelLeft() > 0 && Math.random() < JEWEL_EXP[curTier()] / 18;
+    if (jw) sc.jw.n++;
+    const pr = mkProspect(sc.region, r, jw); pr.found = wk; sc.reports.unshift(pr);
+  }
   while (sc.reports.length > 8) {
     const idx = sc.reports.map(p => !!p.watched).lastIndexOf(false);
     sc.reports.splice(idx >= 0 ? idx : sc.reports.length - 1, 1);
@@ -2986,8 +3031,9 @@ function randomEvent(notes) {
     [12, () => nxt && !nxt.cancel, () => { nxt.heat = true; return '🌡️ Hitzewelle angekündigt: Beim nächsten Rennen verschleißen die Reifen deutlich schneller.'; }],
     [10, () => true, () => { const g = round01(Mx(rand(0.6, 1.5))); state.money += g; return '🎁 Ein reicher Fan spendet deinem Team ' + fmtMoney(g) + '!'; }],
     [7, () => true, () => { pT.rep = clamp(pT.rep - 3, 5, 99); state.board.conf = clamp(state.board.conf - 8, 0, 100); return '📰 Skandal-Schlagzeilen über dein Team – Ruf und Vertrauen des Vorstands leiden.'; }],
-    [9, () => true, () => {
-      const p = mkProspect(state.scouting.region, 90); p.pot = randi(92, 97); p.est = estRange(p.pot, 90); p.found = state.week; state.scouting.reports.unshift(p);
+    [9, () => jewelLeft() > 0, () => {
+      state.scouting.jw.n++;
+      const p = mkProspect(state.scouting.region, 90, true); p.pot = randi(92, 97); p.est = estRange(p.pot, 90); p.fee = round01((0.2 + Math.pow(Math.max(0, (p.est.lo + p.est.hi) / 2 - 75), 1.6) * 0.045) * M * eco()); p.found = state.week; state.scouting.reports.unshift(p);
       return '💡 Ein ehemaliger Fahrer gibt dir einen Tipp: ' + p.name + ' (' + p.age + ') soll ein Ausnahmetalent sein – sieh dir die Scouting-Berichte an.'; }],
     [9, () => true, () => { const up = Math.random() < 0.5, v = round01(Mx(rand(0.2, 0.6))); state.money += up ? v : -v; return up ? '🧾 Steuerrückerstattung: +' + fmtMoney(v) + '.' : '🧾 Steuernachzahlung: −' + fmtMoney(v) + '.'; }],
     [6, () => !isWorks(pT), () => { const sup = pT.eng.sup; state.teams.forEach(t => { if (t.eng && t.eng.sup === sup && !isWorks(t)) t.car.engine = Math.max(30, t.car.engine - 1.5); }); return '🔧 Rückruf bei ' + makerName(sup) + ': ein Bauteil muss entschärft werden – alle Kundenmotoren verlieren etwas Leistung.'; }],
@@ -3017,7 +3063,7 @@ function finishRace() {
   if (plc.length) lines.push(['Platzierungsgeld (' + plc.map(p => 'P' + p).join(', ') + ')', round01(plc.reduce((a, p) => a + placeMoney(p, cls.length), 0))]);
   lines.push(['Gehälter', -round01(payroll() / RACES)], ['Betriebskosten', -round01(Mx(0.6) * RF)]);
   if (facUpkeep()) lines.push(['Unterhalt Infrastruktur', -facUpkeep()]);
-  if (juniors().length) lines.push(['Jugendakademie', -round01(juniors().length * Mx(0.1) * RF)]);
+  if (juniors().length) lines.push(['Jugendakademie (' + juniors().length + (juniors().length === 1 ? ' Talent)' : ' Talente)'), -acadCost()]);
   if (crashes) lines.push(['Unfallreparaturen', -crashes * Mx(0.5)]);
   if (dmgCost) lines.push(['Ersatzteile', -dmgCost * Mx(0.15)]);
   R.cars.filter(c => c.isP && c.d.role === 'standin').forEach(c => lines.push(['Notfahrer ' + lastName(c.d.name), -(c.d.subFee || 0)]));
@@ -3035,9 +3081,9 @@ function finishRace() {
   R.cars.forEach(c => {
     if (c.injury > 0) {
       c.d.injured = c.injury;
-      if (c.team.id === pT.id) notes.push('🚑 ' + c.d.name + ' hat sich verletzt und fällt ' + (c.injury === 1 ? 'ein Rennen' : c.injury + ' Rennen') + ' aus. ' + (hasSub(pT.id) ? 'Der Ersatzfahrer springt ein.' : 'Du hast keinen Ersatzfahrer – es muss ein teurer Notfahrer einspringen.'));
+      if (c.team.id === pT.id) notes.push('🚑 ' + c.d.name + ' hat sich verletzt und fällt ' + (c.injury === 1 ? 'ein Rennen' : c.injury + ' Rennen') + ' aus. ' + (reserveOf(pT.id) && !reserveOf(pT.id).injured ? 'Der Ersatzfahrer springt ein.' : hasSub(pT.id) ? 'Ein Fahrer aus deinem Kader springt ein.' : 'Du hast keinen Ersatzfahrer – es muss ein teurer Notfahrer einspringen.'));
     }
-    if (c.isP && c.d.role === 'reserve') notes.push('🎓 Ersatzfahrer ' + c.d.name + ' hat wertvolle Rennerfahrung gesammelt.');
+    if (c.isP && (c.d.role === 'reserve' || c.d.role === 'squad')) notes.push('🎓 ' + (c.d.role === 'squad' ? 'Kaderfahrer ' : 'Ersatzfahrer ') + c.d.name + ' hat wertvolle Rennerfahrung gesammelt.');
     if (c.d.role === 'standin') { c.d.role = 'free'; c.d.teamId = null; c.d.seat = undefined; c.d.subFee = 0; }   // Notfahrer geht wieder
   });
 
@@ -3056,7 +3102,7 @@ function finishRace() {
 
   updateMood(cls);
   // Starke Ersatzfahrer wollen fahren: je besser das Team (und damit je kleiner die Chance aufs Cockpit), desto schneller sinkt die Laune
-  state.drivers.filter(d => d.role === 'reserve' && d.teamId && !d.loan && drvOvr(d) - lvlOff() >= 72).forEach(d => {
+  state.drivers.filter(d => d.role === 'reserve' && d.teamId && d.teamId !== pT.id && !d.loan && drvOvr(d) - lvlOff() >= 72).forEach(d => {
     const tt = teamTier(d.teamId), drop = (tt === 'top' ? 3 : tt === 'mid' ? 2 : 1.2) * (drvOvr(d) - lvlOff() >= 78 ? 1.3 : 1);
     d.mood = clamp(moodOf(d) - drop, 0, 100);
   });
@@ -3823,7 +3869,7 @@ const R_SCREENS = {
         <div class="cap">Startaufstellung</div>
         <div class="qlist">${wk.grid.map((g, i) => {
           const d = drv(g.id), t = team(d.teamId), me = t && t.id === state.teamId;
-          return `<div class="qrow${me ? ' me' : ''}"><span class="p">${i + 1}</span><span class="tc" style="background:${t ? t.color : '#555'}"></span><span class="n">${esc(d.name)}${d.role === 'reserve' ? ' <small class="badge">Ersatz</small>' : ''}</span><span class="g">${i === 0 ? fmtLap(g.time) : '+' + (g.time - best).toFixed(3)}</span></div>`;
+          return `<div class="qrow${me ? ' me' : ''}"><span class="p">${i + 1}</span><span class="tc" style="background:${t ? t.color : '#555'}"></span><span class="n">${esc(d.name)}${d.role === 'reserve' ? ' <small class="badge">Ersatz</small>' : d.role === 'squad' ? ' <small class="badge">Kader</small>' : ''}</span><span class="g">${i === 0 ? fmtLap(g.time) : '+' + (g.time - best).toFixed(3)}</span></div>`;
         }).join('')}</div>
       </section>`;
     }
@@ -3980,7 +4026,7 @@ function staffEffect(x) {
   if (x.role === 'pit') return 'Ø Standzeit ' + fmtNum(2.45 + (70 - r) * 0.012, 2) + ' s · Patzer-Risiko ' + fmtNum((0.1 - r * 0.0006) * 100, 1) + ' %';
   return (1 + (r >= 70 ? 1 : 0) + (r >= 85 ? 1 : 0)) + ' Talente pro Rennen · Genauigkeit ±' + Math.round(((100 - r) / 2 + 6) / 2);
 }
-const expiring = () => state.drivers.filter(d => d.teamId === state.teamId && (d.role === 'race' || d.role === 'reserve') && d.contract <= state.season)
+const expiring = () => state.drivers.filter(d => (d.teamId === state.teamId && (d.role === 'race' || d.role === 'reserve' || d.role === 'squad') && d.contract <= state.season) || (d.loan && d.loan.role !== 'junior' && (d.loan.from || state.teamId) === state.teamId && (d.loan.contract || 0) <= state.season))
   .concat(state.staff.filter(x => x.teamId === state.teamId && x.contract <= state.season));
 
 function personCard(x, title, body) {
@@ -4086,7 +4132,7 @@ const HQ_TABS = {
       <section class="card">
         <div class="cap">Dein Team</div>
         <div class="stats3"><div><b>P${pos}</b><small>Konstrukteure</small></div><div><b>${pt.pts}</b><small>Punkte</small></div><div><b>${Math.round(ovr(pt.car))}</b><small>Auto-Wert</small></div></div>
-        ${lu.map(d => `<div class="qrow"><span class="p">${ds.indexOf(d) >= 0 ? 'P' + (ds.indexOf(d) + 1) : '–'}</span><span class="tc" style="background:${pt.color}"></span><span class="n">${esc(d.name)}${d.role === 'reserve' ? ' <small class="badge">Ersatz</small>' : ''}</span><span class="pts">${d.pts} Pkt.</span></div>`).join('')}
+        ${lu.map(d => `<div class="qrow"><span class="p">${ds.indexOf(d) >= 0 ? 'P' + (ds.indexOf(d) + 1) : '–'}</span><span class="tc" style="background:${pt.color}"></span><span class="n">${esc(d.name)}${d.role === 'reserve' ? ' <small class="badge">Ersatz</small>' : d.role === 'squad' ? ' <small class="badge">Kader</small>' : ''}</span><span class="pts">${d.pts} Pkt.</span></div>`).join('')}
       </section>
       ${rep ? `<section class="card">
         <div class="cap">Letztes Rennen · ${esc(rep.track)}</div>
@@ -4101,10 +4147,16 @@ const HQ_TABS = {
     const resCard = res
       ? personCard(res, '🧑‍🚀 Ersatz- & Testfahrer', drvStats(res, rk, true) + `<div class="eff">🔧 Stimmt neue Bauteile ab: ${(() => { const tq = testRange(); return (tq.lo >= 1 ? '+' : '') + Math.round((tq.lo - 1) * 100) + ' bis +' + Math.round((tq.hi - 1) * 100) + ' % Upgrade-Wirkung'; })()} · springt bei Ausfällen ein</div><div class="swaps">${seats.map(x => `<button class="btn sm" data-act="promote" data-id="${res.id}" data-out="${x.id}">⬆️ Ins Cockpit statt ${esc(lastName(x.name))}</button>`).join('')}</div>` + sellBtn(res))
       : emptyCard('🧑‍🚀 Ersatz- & Testfahrer', 'drivers') + '<p class="muted small" style="margin:-4px 4px 10px">Ohne Testfahrer passen neue Bauteile schlechter (±25 %), und fällt ein Stammfahrer aus, muss ein teurer Notfahrer ran.</p>';
+    const sq = squadOf(pid), fs = freeSeat();
+    const sqCard = d => personCard(d, '📋 Kader', drvStats(d, rk, true) + `<div class="swaps">${fs != null ? `<button class="btn sm primary" data-act="promote" data-id="${d.id}">🏁 Ins freie Cockpit ${fs + 1}</button>` : ''}${seats.map(x => `<button class="btn sm" data-act="promote" data-id="${d.id}" data-out="${x.id}">⬆️ Ins Cockpit statt ${esc(lastName(x.name))}</button>`).join('')}<button class="btn sm" data-act="toreserve" data-id="${d.id}">🧑‍🚀 ${res ? 'Ersatz statt ' + esc(lastName(res.name)) : 'Zum Ersatzfahrer'}</button></div>` + sellBtn(d));
+    const loansOut = myLoans().filter(d => d.loan.role !== 'junior');
+    const squadSec = `<div class="sect">📋 Kader · ${sq.length}</div>${sq.map(sqCard).join('')}
+      ${loansOut.map(d => `<div class="pcard"><div class="pc-top">${face(d)}<span class="rt ${rateCls(ratingOf(d))}">${ratingOf(d)}</span><div class="pinfo"><small class="role">🔁 Verliehen an ${esc(team(d.loan.team).name)} bis Ende S${d.loan.until}</small><b>${esc(d.name)}</b><small>${d.age} J. · ${fmtMoney(d.loan.salary || 0)}/Jahr · <span class="${myLoanCtr(d) <= state.season ? 'neg' : ''}">Vertrag bei dir bis S${myLoanCtr(d)}${myLoanCtr(d) <= state.season ? ' ⚠️' : ''}</span></small></div></div><div class="pbtns"><button class="btn sm" data-act="renew" data-id="${d.id}">✍️ Verlängern</button></div></div>`).join('')}
+      <p class="muted small" style="margin:0 4px 10px">${sq.length ? 'Kaderfahrer fahren nicht, kosten aber ihr volles Gehalt und springen bei Ausfällen ein. Starke Fahrer werden auf der Bank schnell unzufrieden – besonders, wenn ein schwächerer Stammfahrer vor ihnen sitzt.' : 'Neue Fahrer ohne freien Platz und verdrängte Stamm- oder Ersatzfahrer landen hier. Die einzige Grenze ist das Gehalt.'}</p>`;
     const eng = s => { const x = staffOf(pid, 'eng', s), dn = seats.find(d => d.seat === s); const title = '🎧 Renningenieur · ' + (dn ? esc(lastName(dn.name)) : 'Cockpit ' + (s + 1)); return x ? personCard(x, title, `<div class="eff">${staffEffect(x)}</div>${staffDev(x)}`) : emptyCard(title, 'eng'); };
     const st = role => { const x = staffOf(pid, role), title = STAFF_ROLES[role].icon + ' ' + STAFF_ROLES[role].name; return x ? personCard(x, title, `<div class="eff">${staffEffect(x)}</div>${staffDev(x)}`) : emptyCard(title, 'staff'); };
     return `<section class="card"><div class="cap">Gehälter</div><div class="fin"><span>Gesamt pro Saison</span><b>${fmtMoney(payroll())}</b></div><div class="fin"><span>Pro Rennen</span><b>${fmtMoney(payroll() / RACES)}</b></div></section>
-      <div class="sect">🏎️ Fahrer</div>${hierCard(seats)}${seatCard(0)}${seatCard(1)}${resCard}${(() => { const pr = state.drivers.filter(d => d.pre); return pr.length ? `<section class="card"><div class="cap">📝 Vorverträge · kommen zur Saison ${state.season + 1}</div>${pr.map(d => `<div class="fin"><span>${esc(d.name)} (${ratingOf(d)}) · ${d.pre.target === 'res' ? 'Ersatzfahrer' : 'Cockpit ' + (+d.pre.target.slice(4) + 1)}</span><b>${fmtMoney(d.pre.sal)}/Jahr</b></div>`).join('')}</section>` : ''; })()}
+      <div class="sect">🏎️ Fahrer</div>${hierCard(seats)}${seatCard(0)}${seatCard(1)}${resCard}${squadSec}${(() => { const pr = state.drivers.filter(d => d.pre); return pr.length ? `<section class="card"><div class="cap">📝 Vorverträge · kommen zur Saison ${state.season + 1}</div>${pr.map(d => `<div class="fin"><span>${esc(d.name)} (${ratingOf(d)}) · ${d.pre.target === 'res' ? 'Ersatzfahrer' : d.pre.target === 'squad' ? 'Kader' : 'Cockpit ' + (+d.pre.target.slice(4) + 1)}</span><b>${fmtMoney(d.pre.sal)}/Jahr</b></div>`).join('')}</section>` : ''; })()}
       <div class="sect">🎧 Renningenieure</div>${eng(0)}${eng(1)}
       <div class="sect">🏢 Personal</div>${st('td')}${st('pit')}${st('scout')}
       <section class="card"><div class="cap">So funktionieren Verträge</div><p class="muted small">Verträge laufen bis zum Ende der angegebenen Saison. Wer nicht verlängert wird, verlässt das Team nach der Saison. Bei einer Entlassung ist eine Abfindung von 50 % des Restgehalts fällig. Die Gehälter werden anteilig nach jedem Rennen gezahlt.</p></section>`;
@@ -4148,7 +4200,7 @@ const HQ_TABS = {
           ? `<div class="status travel">🧳 Unterwegs nach <b>${REGIONS[sc.region].name}</b> – erste Berichte frühestens ab Woche ${sc.arrive}.</div>`
           : `<div class="status">📍 Sucht in <b>${REGIONS[sc.region].name}</b>. Neue Berichte kommen im Laufe der Wochen – je besser der Scout, desto mehr Talente und desto genauer die Einschätzung.</div>`}
         ${sc.reports.length ? sc.reports.map(p => `<div class="prow"><button class="rej" data-act="reject" data-id="${p.id}" title="Ablehnen" aria-label="Talent ablehnen">✖</button>${face(p, 'sm')}
-          <div class="pinfo"><b>${esc(p.name)}</b><small>${p.nat} · ${p.age} J. · Tempo ${p.pace} · Konstanz ${p.cons} · Reifen ${p.tyre}</small><small>Potenzial <b class="pot">${p.est.lo}–${p.est.hi}</b> <span class="stars">${stars((p.est.lo + p.est.hi) / 2 - lvlOff(), 72, 5)}</span>${p.watched ? ' · 🔍 genauer beobachtet' : ''} · ${REGIONS[p.region] ? REGIONS[p.region].name.split(' ')[0] : ''}${p.found != null ? ', Woche ' + p.found : ''}</small></div>
+          <div class="pinfo"><b>${esc(p.name)}</b><small>${p.nat} · ${p.age} J. · Tempo ${p.pace} · Konstanz ${p.cons} · Reifen ${p.tyre}</small><small>Potenzial <b class="pot">${p.est.lo}–${p.est.hi}</b> <span class="stars">${stars((p.est.lo + p.est.hi) / 2 - lvlOff(), 72, 5)}</span> · Gehalt ${fmtMoneyS(juniorCost(p))}/Rennen${p.watched ? ' · 🔍 genauer beobachtet' : ''} · ${REGIONS[p.region] ? REGIONS[p.region].name.split(' ')[0] : ''}${p.found != null ? ', Woche ' + p.found : ''}</small></div>
           <div class="pbtns"><button class="btn sm" data-act="watch" data-id="${p.id}" ${p.watched === rk || state.money < Mx(0.15) ? 'disabled' : ''}>🔍 Beobachten · ${fmtMoneyS(Mx(0.15))}</button><button class="btn sm primary" data-act="sign" data-id="${p.id}" ${full || p.refused || state.money < p.fee ? 'disabled' : ''}>${p.refused ? '🙅 Hat abgesagt' : 'Aufnehmen · ' + fmtMoneyS(p.fee)}</button></div>
         </div>`).join('') : '<p class="muted">Noch keine Berichte – dein Scout ist auf der Suche.</p>'}
       </section>
@@ -4160,11 +4212,11 @@ const HQ_TABS = {
           : state.build && state.build.k === 'academy' ? buildRow()
           : `${ac.level === 0 ? '<div class="status travel">🚧 Dein Team hat noch <b>kein Jugendzentrum</b>. Dein Scout findet zwar Talente, aber aufnehmen kannst du sie erst nach dem Bau.</div>' : ''}<button class="btn wide ${ac.level === 0 ? 'primary' : ''}" data-act="facup" data-k="academy" ${state.build ? 'disabled' : ''}>🏗️ ${ac.level === 0 ? 'Jugendzentrum bauen' : 'Ausbau auf Stufe ' + (ac.level + 1)} · ${fmtMoney(facCost('academy', ac.level))} · ${FAC_WEEKS[ac.level]} Wochen</button>${state.build ? `<p class="muted small">Gerade läuft schon eine Baustelle (${FAC[state.build.k].name}).</p>` : ''}`}
         ${js.length ? js.map(j => `<div class="prow">${face(j, 'sm')}
-          <div class="pinfo"><b>${esc(j.name)}</b><small>${j.nat} · ${j.age} J. · Tempo ${Math.round(j.pace)} · Konstanz ${Math.round(j.cons)} · Reifen ${Math.round(j.tyre)}</small><small>Potenzial <b class="pot">${j.est ? j.est.lo + '–' + j.est.hi : j.pot}</b> <span class="stars">${stars((j.est ? (j.est.lo + j.est.hi) / 2 : j.pot) - lvlOff(), 72, 5)}</span> · Wert ~${fmtMoney(myValue(j))}${j.listed != null ? ' · 📣 auf Transferliste' : ''}${moodTag(j)}</small></div>
+          <div class="pinfo"><b>${esc(j.name)}</b><small>${j.nat} · ${j.age} J. · Tempo ${Math.round(j.pace)} · Konstanz ${Math.round(j.cons)} · Reifen ${Math.round(j.tyre)}</small><small>Potenzial <b class="pot">${j.est ? j.est.lo + '–' + j.est.hi : j.pot}</b> <span class="stars">${stars((j.est ? (j.est.lo + j.est.hi) / 2 : j.pot) - lvlOff(), 72, 5)}</span> · Wert ~${fmtMoney(myValue(j))} · Gehalt ${fmtMoneyS(juniorCost(j))}/Rennen${j.listed != null ? ' · 📣 auf Transferliste' : ''}${moodTag(j)}</small></div>
           <div class="pbtns">${freeSeat() != null ? `<button class="btn sm primary" data-act="jseat" data-id="${j.id}" ${j.age < 17 ? 'disabled' : ''}>🏁 Ins freie Cockpit${j.age < 17 ? ' (ab 17)' : ''}</button>` : ''}<button class="btn sm" data-act="jpromote" data-id="${j.id}" ${j.age < 17 ? 'disabled' : ''}>⬆️ Zum Ersatzfahrer${j.age < 17 ? ' (ab 17)' : ''}</button><button class="btn sm" data-act="sellist" data-id="${j.id}">${j.listed != null ? '📣 Zurückziehen' : '💰 Verkaufen'}</button><button class="btn sm danger" data-act="jfire" data-id="${j.id}">Entlassen</button></div>
         </div>`).join('') : '<p class="muted small">Noch keine Talente in der Akademie. Nimm vielversprechende Fahrer aus den Scouting-Berichten auf.</p>'}
         ${myLoans().length ? `<div class="subcap">🔁 Verliehen</div>${myLoans().map(d => { const t = team(d.loan.team); return `<div class="prow"><div class="pinfo"><b>${esc(d.name)}</b><small>bei <i class="tdot" style="background:${t.color}"></i>${esc(t.name)} · ${d.role === 'race' ? 'Stammfahrer' : 'Testfahrer'} · bis Ende S${d.loan.until}</small><small>Tempo ${Math.round(d.pace)} <span class="pos">(+${fmtNum(d.pace - d.loan.pace0, 1)} seit Leihbeginn)</span> · ${(d.starts || 0) - d.loan.starts0} Rennen · ${d.pts} Pkt.</small></div></div>`; }).join('')}` : ''}
-        <p class="muted small">Talente entwickeln sich nach jedem Rennen weiter (je höher die Stufe, desto schneller) und die Potenzial-Einschätzung wird genauer. Unterhalt: ${fmtMoney(round01(Mx(0.1) * RF))} pro Talent und Rennen.<br>💰 Gute Talente kannst du verkaufen (Ablöse nach Potenzial, Alter und Stärke – bei Verkauf bis 23 J. mit 15 % Weiterverkaufsbeteiligung) oder an kleinere Teams verleihen: Als Stammfahrer entwickeln sie sich dort am schnellsten.</p>
+        <p class="muted small">Talente entwickeln sich nach jedem Rennen weiter (je höher die Stufe, desto schneller) und die Potenzial-Einschätzung wird genauer. Jedes Talent bekommt ein kleines Gehalt – je höher das geschätzte Potenzial, desto mehr (zurzeit ${fmtMoney(acadCost())} pro Rennen). Echte Juwelen (Potenzial 88+) findet dein Scout nur selten – höchstens ${JEWEL_CAP[curTier()]} pro Saison.<br>💰 Gute Talente kannst du verkaufen (Ablöse nach Potenzial, Alter und Stärke – bei Verkauf bis 23 J. mit 15 % Weiterverkaufsbeteiligung) oder an kleinere Teams verleihen: Als Stammfahrer entwickeln sie sich dort am schnellsten.</p>
       </section>`;
   },
 
@@ -4413,11 +4465,31 @@ function updateMood(cls) {
   };
   mine.forEach(c => apply(c.d, score(c) * 0.75 + teamScore * 0.25, 1));
   mine.forEach(c => { if (c.d.role !== 'race') return; const h = hierN1() ? (isN1(c.d) ? 0.6 : -1.0) : 0.4; c.d.mood = clamp(moodOf(c.d) + h, 0, 100); });
-  state.drivers.filter(d => d.teamId === pid && (d.role === 'race' || d.role === 'reserve') && !mine.some(c => c.d === d)).forEach(d => apply(d, teamScore, d.role === 'reserve' ? 0.5 : 0.8));
+  state.drivers.filter(d => d.teamId === pid && d.role === 'race' && !mine.some(c => c.d === d)).forEach(d => apply(d, teamScore, 0.8));
+  benchMood(pid, mine);
   state.staff.filter(x => x.teamId === pid && !x.retired).forEach(x => {
     let sc = teamScore;
     if (x.role === 'eng') { const d = raceSeats(pid).find(d => (d.seat || 0) === (x.slot || 0)); const c = d && mine.find(c => c.d.id === d.id); if (c) sc = score(c) * 0.7 + teamScore * 0.3; }
     apply(x, sc, 0.8);
+  });
+}
+
+// Ersatz- und Kaderfahrer wollen fahren: je stärker sie sind, je schwächer der Stammfahrer vor ihnen und je kleiner das Team, desto schneller kippt die Laune
+function benchMood(pid, mine) {
+  const seats = raceSeats(pid), worst = seats.length ? Math.min(...seats.map(drvOvr)) : 0, tt = teamTier(pid);
+  state.drivers.filter(d => d.teamId === pid && (d.role === 'reserve' || d.role === 'squad') && !d.loan && !(mine || []).some(c => c.d === d)).forEach(d => {
+    const rel = drvOvr(d) - lvlOff(), gap = drvOvr(d) - worst;
+    let drop = (d.role === 'squad' ? 1.2 : 0.5) + Math.max(0, rel - 70) * 0.12 + Math.max(0, gap) * 0.35 + (tt === 'weak' ? 0.6 : tt === 'mid' ? 0.3 : 0);
+    if (gap < -6 && rel < 72) drop *= 0.5;                 // weiß, dass er (noch) nicht besser ist
+    drop *= d.age >= 34 ? 0.4 : d.age >= 31 ? 0.7 : 1;     // Routiniers sind genügsamer
+    d.mood = clamp(moodOf(d) - drop + (60 - moodOf(d)) * 0.04, 0, 100);
+    if (moodOf(d) < 15 && d.listed == null && d.wantReq !== state.season) {
+      d.wantReq = state.season; d.listed = Math.floor(state.week) + randi(1, 2);
+      pushNews('📣 ' + d.name + ' hat einen Wechselantrag gestellt und steht jetzt auf der Transferliste (' + (d.role === 'squad' ? 'Kader' : 'Ersatz') + ' – will endlich fahren).');
+    } else if (moodOf(d) < 35 && d.wantOut !== state.season) {
+      d.wantOut = state.season;
+      pushNews('😤 ' + d.name + ' ist mit der Rolle als ' + (d.role === 'squad' ? 'Kaderfahrer' : 'Ersatzfahrer') + ' unzufrieden und will weg – andere Teams werden aufmerksam.');
+    }
   });
 }
 
@@ -4427,9 +4499,9 @@ function dealTargets(x) {
   const later = ui.deal && ui.deal.later && canPre(x), sv = p => later ? preSev(p) : severance(p);
   const lbl = (p, empty) => p ? 'ersetzt ' + p.name + ' (' + ratingOf(p) + ')' + (sv(p) ? ' · Abfindung ' + fmtMoney(sv(p)) + (later ? ' beim Wechsel' : '') : '') : empty;
   if (!isStaff(x)) {
-    const s = raceSeats(pid), r = reserveOf(pid);
-    return [0, 1].map(n => ['seat' + n, 'Stammfahrer · Cockpit ' + (n + 1), lbl(s.find(d => d.seat === n), 'Cockpit ist frei')])
-      .concat([['res', 'Ersatz- & Testfahrer', lbl(r, 'Platz ist frei')]]);
+    const s = raceSeats(pid), r = reserveOf(pid), dl = (p, empty) => p ? p.name + ' (' + ratingOf(p) + ') geht in den Kader' : empty;
+    return [0, 1].map(n => ['seat' + n, 'Stammfahrer · Cockpit ' + (n + 1), dl(s.find(d => d.seat === n), 'Cockpit ist frei')])
+      .concat([['res', 'Ersatz- & Testfahrer', dl(r, 'Platz ist frei')], ['squad', '📋 Kader', 'fährt vorerst nicht, kostet aber volles Gehalt' + (squadOf(pid).length ? ' · ' + squadOf(pid).length + ' im Kader' : '')]]);
   }
   if (x.role === 'eng') return [0, 1].map(n => { const dn = raceSeats(pid).find(d => d.seat === n); return ['eng' + n, 'Renningenieur für ' + (dn ? dn.name : 'Cockpit ' + (n + 1)), lbl(staffOf(pid, 'eng', n), 'Platz ist frei')]; });
   return [['role', STAFF_ROLES[x.role].name, lbl(staffOf(pid, x.role), 'Platz ist frei')]];
@@ -4443,12 +4515,8 @@ function applyPre(ns, switched, notes) {
     if (switched) { notes.push('📝 Vorvertrag mit ' + d.name + ' verfällt – du hast das Team gewechselt.'); return; }
     if (d.teamId && d.teamId !== state.teamId) releasePerson(d);
     const occ = replacedOf(d, P.target);
-    if (occ && occ !== d) {
-      const sev = occ.contract >= ns ? round01((occ.salary || 0) * (occ.contract - ns + 1) * 0.5) : 0;
-      state.money -= sev; releasePerson(occ);
-      notes.push('👋 ' + occ.name + ' macht Platz für ' + d.name + (sev ? ' (Abfindung ' + fmtMoney(sev) + ')' : '') + '.');
-    }
-    let role = 'reserve', slot = 0;
+    if (occ && occ !== d) { toSquad(occ); notes.push('📋 ' + occ.name + ' macht Platz für ' + d.name + ' und wechselt in den Kader.'); }
+    let role = P.target === 'squad' ? 'squad' : 'reserve', slot = 0;
     if (P.target.startsWith('seat')) { role = 'race'; slot = +P.target.slice(4); }
     assignTo(d, state.teamId, role, slot, ns + P.years - 1, P.sal);
     d.applied = null;
@@ -4460,10 +4528,18 @@ function replacedOf(x, target) {
   if (!target) return null;
   if (target.startsWith('seat')) return raceSeats(pid).find(d => d.seat === +target.slice(4)) || null;
   if (target === 'res') return reserveOf(pid) || null;
+  if (target === 'squad') return null;
   if (target.startsWith('eng')) return staffOf(pid, 'eng', +target.slice(3)) || null;
   return staffOf(pid, x.role) || null;
 }
 function defaultTarget(x) {
+  if (!isStaff(x)) {   // freies Cockpit → schwächster Stammfahrer → Ersatz → Kader
+    const free = ['seat0', 'seat1'].find(k => !replacedOf(x, k)); if (free) return free;
+    const w = ['seat0', 'seat1'].map(k => ({ k, r: ratingOf(replacedOf(x, k)) })).sort((a, b) => a.r - b.r)[0];
+    if (ratingOf(x) > w.r) return w.k;
+    const r = reserveOf(state.teamId);
+    return !r || ratingOf(x) > ratingOf(r) ? 'res' : 'squad';
+  }
   const ts = dealTargets(x);
   const free = ts.find(t => !replacedOf(x, t[0]));
   if (free) return free[0];
@@ -4484,13 +4560,13 @@ SHEETS.deal = function () {
   const dem = demandOf(x, d.renew), sal = round01(dem * d.ratio);
   const fee = d.renew || later ? 0 : feeOf(x);
   const targets = d.renew ? [] : dealTargets(x);
-  const rep = d.renew ? null : replacedOf(x, d.target), sev = rep ? (later ? preSev(rep) : severance(rep)) : 0;
+  const rep0 = d.renew ? null : replacedOf(x, d.target), rep = rep0 && isStaff(rep0) ? rep0 : null, sev = rep ? (later ? preSev(rep) : severance(rep)) : 0;
   const ch = chanceOf(x, d.ratio, d.years, d.renew, later), refused = x.refused === roundKey();
   const t = x.teamId ? team(x.teamId) : null, up = later ? 0 : fee + sev;
   const until = d.renew || later ? state.season + d.years : state.season + d.years - 1;
   const chTxt = ch > 0.75 ? 'sehr hoch' : ch > 0.55 ? 'gut' : ch > 0.35 ? 'mittel' : ch > 0.18 ? 'gering' : 'sehr gering';
   return sheetHead(d.renew ? '✍️ Vertragsverlängerung' : '🤝 Verhandlung') + `
-    <div class="pc-top">${face(x)}<span class="rt ${rateCls(r)}">${r}</span><div class="pinfo"><b>${esc(x.name)}</b><small>${sp ? STAFF_ROLES[x.role].name : 'Fahrer'} · ${x.age} J. · ${x.nat}</small><small>${t ? esc(t.name) + ' · Vertrag bis S' + x.contract + ' · ' + fmtMoney(x.salary) + '/Jahr' : 'Vertragsfrei'}</small></div></div>
+    <div class="pc-top">${face(x)}<span class="rt ${rateCls(r)}">${r}</span><div class="pinfo"><b>${esc(x.name)}</b><small>${sp ? STAFF_ROLES[x.role].name : 'Fahrer'} · ${x.age} J. · ${x.nat}</small><small>${d.renew && x.loan ? 'verliehen an ' + esc(t.name) + ' · Vertrag bei dir bis S' + myLoanCtr(x) + ' · ' + fmtMoney(x.loan.salary || x.salary) + '/Jahr' : t ? esc(t.name) + ' · Vertrag bis S' + x.contract + ' · ' + fmtMoney(x.salary) + '/Jahr' : 'Vertragsfrei'}</small></div></div>
     ${!sp && traitTag(x) ? `<div class="small" style="margin:6px 0">${traitTag(x)} <span class="muted">· ${TRAITS[traitOf(x)][3]}</span></div>` : ''}
     ${x.teamId ? `<div class="small muted" style="margin:2px 0 6px">Stimmung im Team: <b>${moodLabel(moodOf(x))[0]} ${moodLabel(moodOf(x))[1]}</b></div>` : ''}
     ${sp ? `<p class="muted small">${STAFF_ROLES[x.role].desc}<br><b>${staffEffect(x)}</b></p>` : `<div class="kv"><span>Tempo <b>${Math.round(x.pace)}</b></span><span>Konstanz <b>${Math.round(x.cons)}</b></span><span>Reifen <b>${Math.round(x.tyre)}</b></span><span>Potenzial <span class="stars">${stars(x.pot - lvlOff(), 72, 5)}</span></span></div>`}
@@ -4508,6 +4584,7 @@ SHEETS.deal = function () {
     <div class="pitsum">
       ${fee ? `<div class="fin"><span>Ablöse an ${esc(x.ext ? x.ext.team + ' (' + x.ext.lg + ')' : t.name)}</span><b>${fmtMoney(fee)}</b></div>` : ''}
       ${rep ? `<div class="fin"><span>Abfindung ${esc(lastName(rep.name))}${later ? ' (beim Wechsel)' : ''}</span><b>${fmtMoney(sev)}</b></div>` : ''}
+    ${rep0 && !rep ? `<div class="fin"><span>${esc(lastName(rep0.name))} geht in den Kader</span><b>keine Abfindung</b></div>` : ''}
       <div class="fin"><span>Sofort fällig</span><b class="${up > state.money ? 'neg' : ''}">${fmtMoney(up)}</b></div>
       <div class="fin"><span>Chance auf Zusage</span><b>${Math.round(ch * 100)} % · ${chTxt}</b></div>
       <div class="chbar"><i style="width:${ch * 100}%"></i></div>
@@ -4724,10 +4801,21 @@ const ACT = {
     save(); toast(lastName(x.name) + ': ' + STATS[d.s] + ' +1'); refreshHQ();
   },
   promote(d) {
-    const r = drv(d.id), o = drv(d.out);
-    askConfirm('⬆️ Cockpit tauschen?', `<b>${esc(r.name)}</b> wird Stammfahrer, <b>${esc(o.name)}</b> wird Ersatzfahrer.`, '⬆️ Tauschen', () => {
-      r.role = 'race'; r.seat = o.seat; o.role = 'reserve'; o.seat = undefined; r.mood = Math.min(100, moodOf(r) + 15); o.mood = Math.max(0, moodOf(o) - 20);
+    const r = drv(d.id), o = d.out ? drv(d.out) : null, seat = o ? o.seat : freeSeat();
+    if (!r || seat == null) return;
+    const wasRes = r.role === 'reserve', oTo = wasRes ? 'Ersatzfahrer' : 'Kaderfahrer';
+    askConfirm('⬆️ Ins Cockpit?', `<b>${esc(r.name)}</b> wird Stammfahrer${o ? `, <b>${esc(o.name)}</b> wird ${oTo}` : ' (Cockpit ' + (seat + 1) + ')'}.`, '⬆️ Bestätigen', () => {
+      r.role = 'race'; r.seat = seat; r.mood = Math.min(100, moodOf(r) + 15);
+      if (o) { if (wasRes) { o.role = 'reserve'; o.seat = undefined; } else toSquad(o); o.mood = Math.max(0, moodOf(o) - (wasRes ? 20 : 25)); }
       invalidateWeekend(); save(); toast(r.name + ' ist jetzt Stammfahrer'); refreshHQ();
+    });
+  },
+  toreserve(d) {
+    const x = drv(d.id), old = reserveOf(state.teamId); if (!x || x.role !== 'squad') return;
+    askConfirm('🧑‍🚀 Zum Ersatzfahrer?', `<b>${esc(x.name)}</b> wird Ersatz- und Testfahrer${old ? `, <b>${esc(old.name)}</b> geht in den Kader` : ''}.`, '🧑‍🚀 Bestätigen', () => {
+      x.role = 'reserve'; x.seat = undefined; x.mood = Math.min(100, moodOf(x) + 8);
+      if (old) { toSquad(old); old.mood = Math.max(0, moodOf(old) - 10); }
+      invalidateWeekend(); save(); toast(x.name + ' ist jetzt Ersatzfahrer'); refreshHQ();
     });
   },
   reset() { askConfirm('🗑️ Spielstand löschen?', 'Dein Spielstand wird <b>endgültig gelöscht</b>.', '🗑️ Löschen', () => { localStorage.removeItem(SAVE_KEY); state = null; show('start'); }); },
@@ -4782,7 +4870,7 @@ const ACT = {
   dealoffer() {
     const d = ui.deal, x = person(d.id), later = !d.renew && d.later && canPre(x);
     const sal = round01(demandOf(x, d.renew) * d.ratio), fee = d.renew || later ? 0 : feeOf(x);
-    const rep = d.renew ? null : replacedOf(x, d.target), sev = rep && !later ? severance(rep) : 0;
+    const rep = d.renew ? null : replacedOf(x, d.target), sev = rep && isStaff(rep) && !later ? severance(rep) : 0;
     if (state.money < fee + sev) { toast('Nicht genug Budget'); return; }
     if (!d.renew && wantsToStay(x)) { toast('🔒 ' + x.name + ' will nicht wechseln'); return; }
     const ch = chanceOf(x, d.ratio, d.years, d.renew, later);
@@ -4797,21 +4885,24 @@ const ACT = {
       save(); toast('📝 ' + x.name + ' kommt zur nächsten Saison!'); refreshAny(); return;
     }
     state.money -= fee + sev;
-    if (d.renew) { x.salary = sal; x.contract = state.season + d.years; }
+    if (d.renew && x.loan) { x.loan.salary = sal; x.loan.contract = state.season + d.years; }   // verliehen: gilt ab der Rückkehr
+    else if (d.renew) { x.salary = sal; x.contract = state.season + d.years; }
     else {
       const from = x.teamId;
-      if (rep) releasePerson(rep);
+      if (rep) { if (isStaff(rep)) releasePerson(rep); else toSquad(rep); }
       if (from) releasePerson(x);
       let role = x.role, slot = 0;
       if (d.target.startsWith('seat')) { role = 'race'; slot = +d.target.slice(4); }
       else if (d.target === 'res') role = 'reserve';
+      else if (d.target === 'squad') role = 'squad';
       else if (d.target.startsWith('eng')) slot = +d.target.slice(3);
       if (x.ext) { delete x.ext; if (role === 'ext') role = 'reserve'; }
       assignTo(x, state.teamId, role, slot, state.season + d.years - 1, sal);
       if (from) fillVacancies(from);
       if (!isStaff(x) || (rep && !isStaff(rep))) invalidateWeekend();
     }
-    pushNews('✍️ ' + x.name + ' unterschreibt bis Saison ' + x.contract + ' (' + fmtMoney(sal) + '/Jahr)' + (fee ? ' · Ablöse ' + fmtMoney(fee) : ''));
+    pushNews('✍️ ' + x.name + ' unterschreibt bis Saison ' + myLoanCtr(x) + ' (' + fmtMoney(sal) + '/Jahr)' + (fee ? ' · Ablöse ' + fmtMoney(fee) : '') + (rep && !isStaff(rep) ? ' · ' + rep.name + ' wechselt in den Kader' : ''));
+    if (d.renew && !isStaff(x)) x.mood = Math.min(100, moodOf(x) + 8);
     save(); toast('✅ ' + x.name + ' hat unterschrieben!'); refreshAny();
   },
   replace(d) {
@@ -4920,7 +5011,7 @@ const ACT = {
         const f = o.drv, seats = raceSeats(state.teamId), w = seats.slice().sort((a, b) => drvOvr(a) - drvOvr(b))[0], res = reserveOf(state.teamId);
         if (!w) return;
         f.id = uid('f'); f.short = shortName(f.name); state.drivers.push(f);
-        if (res) releasePerson(res);
+        if (res) toSquad(res);
         f.teamId = state.teamId; f.role = 'race'; f.seat = w.seat; f.contract = state.season; f.salary = 0; f.protege = true;
         w.role = 'reserve'; w.seat = undefined;
         deal.pid = f.id; invalidateWeekend();
@@ -4947,8 +5038,8 @@ const ACT = {
     const o = state.offers.find(x => x.id === dd.id); if (!o) return;
     const d = drv(o.pid), t = offerTeam(o);
     const html = o.kind === 'buy'
-      ? `<b>${esc(d.name)}</b> wechselt für <b>${fmtMoney(o.fee)}</b> zu ${esc(t.name)}.<br><br>• Dein geschätzter Wert: ${fmtMoney(myValue(d))}${o.sellOn ? '<br>• Bei einem späteren Weiterverkauf erhältst du <b>15 %</b>' : ''}${d.role === 'race' ? '<br>• ⚠️ Das Cockpit wird frei – dein Ersatz rückt nach' : d.role === 'reserve' ? '<br>• ⚠️ Du hast danach keinen Ersatzfahrer mehr' : ''}<br>• Budget danach: ${fmtMoney(state.money + o.fee)}`
-      : `<b>${esc(d.name)}</b> fährt bis Ende Saison ${o.until} für ${esc(t.name)} – ${o.seat ? '<b>als Stammfahrer</b>: echte Rennpraxis, schnellste Entwicklung' : 'als Test- und Ersatzfahrer'}.<br><br>• Leihgebühr: ${fmtMoney(o.fee)}<br>• ${d.role === 'junior' ? 'Der Akademieplatz ist so lange frei' : 'Dein Ersatzplatz ist so lange frei'}<br>• Danach geht es automatisch zurück ${d.role === 'junior' ? 'in deine Akademie' : 'zu dir (wenn der Vertrag noch läuft)'}`;
+      ? `<b>${esc(d.name)}</b> wechselt für <b>${fmtMoney(o.fee)}</b> zu ${esc(t.name)}.<br><br>• Dein geschätzter Wert: ${fmtMoney(myValue(d))}${o.sellOn ? '<br>• Bei einem späteren Weiterverkauf erhältst du <b>15 %</b>' : ''}${d.role === 'race' ? '<br>• ⚠️ Das Cockpit wird frei – dein Ersatz rückt nach' : d.role === 'reserve' ? (squadOf(state.teamId).length ? '<br>• Dein bester Kaderfahrer wird Ersatzfahrer' : '<br>• ⚠️ Du hast danach keinen Ersatzfahrer mehr') : ''}<br>• Budget danach: ${fmtMoney(state.money + o.fee)}`
+      : `<b>${esc(d.name)}</b> fährt bis Ende Saison ${o.until} für ${esc(t.name)} – ${o.seat ? '<b>als Stammfahrer</b>: echte Rennpraxis, schnellste Entwicklung' : 'als Test- und Ersatzfahrer'}.<br><br>• Leihgebühr: ${fmtMoney(o.fee)}<br>• ${d.role === 'junior' ? 'Der Akademieplatz ist so lange frei' : d.role === 'squad' ? 'Sein Gehalt zahlt solange das andere Team' : 'Dein Ersatzplatz ist so lange frei'}<br>• Danach kommt ${d.role === 'junior' ? 'er zurück in deine Akademie' : 'er zurück in deinen Kader bzw. auf den freien Ersatzplatz – verlängern kannst du auch während der Leihe'}`;
     askConfirm(o.kind === 'buy' ? '💰 Verkauf bestätigen?' : '🔁 Leihe bestätigen?', html, o.kind === 'buy' ? '✅ Verkaufen' : '✅ Ausleihen', () => acceptOffer(o));
   },
   offhaggle(dd) {
@@ -4965,7 +5056,7 @@ const ACT = {
     const d = drv(o.pid), t = offerTeam(o);
     state.offers = state.offers.filter(x => x !== o);
     let msg = 'Angebot von ' + t.name + ' abgelehnt';
-    if (o.kind === 'buy' && d && (d.role === 'junior' || d.role === 'reserve') && (o.ext || attractiveness(o.team) > attractiveness(state.teamId))) {
+    if (o.kind === 'buy' && d && (d.role === 'junior' || d.role === 'reserve' || d.role === 'squad') && (o.ext || attractiveness(o.team) > attractiveness(state.teamId))) {
       d.unhappy = (d.unhappy || 0) + 1;
       if (d.unhappy >= 3) msg = '😠 ' + d.name + ' ist sauer, nicht zu ' + t.name + ' gedurft zu haben – entwickelt sich vorerst langsamer.';
       else if (d.unhappy === 2) msg = '😕 ' + d.name + ' wird unruhig – wäre gern zu ' + t.name + ' gewechselt.';
@@ -4978,7 +5069,7 @@ const ACT = {
     if (state.build) { toast('🚧 Es läuft schon eine Baustelle: ' + FAC[state.build.k].name); return; }
     if (state.money < c) { toast('Nicht genug Budget – benötigt ' + fmtMoney(c)); return; }
     const done = Math.ceil(state.week) + wk;
-    askConfirm(f.icon + ' ' + f.name + (l === 0 ? ' bauen?' : ' ausbauen?'), `${l === 0 ? 'Neubau' : 'Ausbau'} auf <b>Stufe ${nl}</b> für <b>${fmtMoney(c)}</b><br><br>• Bisher: ${facEffect(k, l)}<br>• Danach: <b class="pos">${facEffect(k, nl)}</b><br>• Bauzeit <b>${wk} Wochen</b> – fertig in Woche ${done} (${readyLabel(done)})<br>${l > 0 ? '• Unterhalt danach +' + fmtMoney(0.06 * M) + ' pro Rennen' : '• Plus ${fmtMoney(round01(Mx(0.1) * RF))} pro aufgenommenem Talent und Rennen'}<br>• Budget danach: ${fmtMoney(state.money - c)}<br><br><small class="muted">Während der Bauzeit ist keine andere Baustelle möglich.</small>`, '🏗️ Bau beauftragen', () => {
+    askConfirm(f.icon + ' ' + f.name + (l === 0 ? ' bauen?' : ' ausbauen?'), `${l === 0 ? 'Neubau' : 'Ausbau'} auf <b>Stufe ${nl}</b> für <b>${fmtMoney(c)}</b><br><br>• Bisher: ${facEffect(k, l)}<br>• Danach: <b class="pos">${facEffect(k, nl)}</b><br>• Bauzeit <b>${wk} Wochen</b> – fertig in Woche ${done} (${readyLabel(done)})<br>${l > 0 ? '• Unterhalt danach +' + fmtMoney(0.06 * M) + ' pro Rennen' : '• Plus ein kleines Gehalt pro aufgenommenem Talent und Rennen (je nach Potenzial)'}<br>• Budget danach: ${fmtMoney(state.money - c)}<br><br><small class="muted">Während der Bauzeit ist keine andere Baustelle möglich.</small>`, '🏗️ Bau beauftragen', () => {
       if (state.money < c || state.build) return;
       state.money -= c;
       state.build = { k, to: nl, start: state.week, done };
@@ -4988,8 +5079,8 @@ const ACT = {
   },
   jpromote(d) {
     const j = drv(d.id), old = reserveOf(state.teamId);
-    askConfirm('🎓 Zum Ersatzfahrer?', esc(j.name + ' wird Ersatzfahrer' + (old ? ' – ' + old.name + ' verlässt das Team (Abfindung ' + fmtMoney(severance(old)) + ')' : '') + '. Einverstanden?'), '🎓 Befördern', () => {
-      if (old) { state.money -= severance(old); releasePerson(old); }
+    askConfirm('🎓 Zum Ersatzfahrer?', esc(j.name + ' wird Ersatzfahrer' + (old ? ' – ' + old.name + ' geht in den Kader' : '') + '. Einverstanden?'), '🎓 Befördern', () => {
+      if (old) toSquad(old);
       j.role = 'reserve'; j.contract = state.season + 2; j.salary = drvSalary(j);
       invalidateWeekend();
       pushNews('🎓 Akademie-Talent ' + j.name + ' ist jetzt Ersatzfahrer.');
@@ -5114,16 +5205,17 @@ function newSeason() {
     if ((d.loan.from || state.teamId) === state.teamId) back.push(d.name + ' (Tempo ' + Math.round(d.loan.pace0) + ' → ' + Math.round(d.pace) + ', ' + ((d.starts || 0) - d.loan.starts0) + ' Rennen)');
     const L = d.loan, mine = (L.from || state.teamId) === state.teamId;
     d.teamId = L.from || state.teamId; d.seat = undefined;
-    if (L.role === 'reserve') {   // verliehener Ersatzfahrer: zurück auf seinen Platz, falls der noch frei ist
-      const r0 = reserveOf(d.teamId);
-      if ((!r0 || r0 === d) && (L.contract || 0) >= ns) { d.role = 'reserve'; d.contract = L.contract; d.salary = L.salary || drvSalary(d); }
-      else { delete d.loan; releasePerson(d); if (mine) back.push(d.name + ' – Vertrag ausgelaufen bzw. Platz vergeben, jetzt vertragsfrei'); return; }
-    } else { d.role = 'junior'; d.contract = 0; d.salary = 0; }
     delete d.loan;
+    if (L.role === 'junior') { d.role = 'junior'; d.contract = 0; d.salary = 0; return; }
+    // Vertragsfahrer: zurück auf den Ersatzplatz, falls frei – sonst in den Kader. Ein ausgelaufener Vertrag endet gleich danach in der Vertragsrunde.
+    d.role = 'squad'; d.contract = L.contract || 0; d.salary = L.salary || drvSalary(d);
+    if (!reserveOf(d.teamId)) d.role = 'reserve';
+    else if (!mine) { releasePerson(d); return; }   // altes Team (nach Jobwechsel) hat keinen Platz
+    if (mine && d.contract >= ns) back.push(d.name + ' → ' + (d.role === 'reserve' ? 'Ersatzfahrer' : 'Kader'));
   });
   state.offers = [];
   // Verträge
-  state.drivers.filter(d => d.teamId && (d.role === 'race' || d.role === 'reserve')).concat(state.staff.filter(x => x.teamId)).forEach(p => {
+  state.drivers.filter(d => d.teamId && (d.role === 'race' || d.role === 'reserve' || d.role === 'squad')).concat(state.staff.filter(x => x.teamId)).forEach(p => {
     if ((p.contract || 0) >= ns) return;
     if (p.teamId === state.teamId) { leaving.push(p.name); releasePerson(p); }
     else if (p.pre) releasePerson(p);   // hat schon bei dir unterschrieben
